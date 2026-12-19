@@ -1,0 +1,13 @@
+[package]
+name = "dsd-toolbox-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "DSD Toolbox terminal app (ratatui)"
+
+[[bin]]
+name = "dsd-toolbox-tui"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.30"
