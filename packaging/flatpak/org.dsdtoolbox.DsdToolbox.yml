@@ -19,7 +19,7 @@ modules:
     build-commands:
       - install -Dm755 stage/bin/dsd-toolbox-tauri /app/bin/dsd-toolbox-tauri
       - install -Dm755 stage/bin/dsd-toolbox-tui /app/bin/dsd-toolbox-tui
-      - install -Dm644 data/org.dsdtoolbox.DsdToolbox.png /app/share/icons/hicolor/256x256/apps/org.dsdtoolbox.DsdToolbox.png
+      - mkdir -p /app/share/icons && cp -r data/icons/hicolor /app/share/icons/
       - install -Dm644 data/org.dsdtoolbox.DsdToolbox.desktop /app/share/applications/org.dsdtoolbox.DsdToolbox.desktop
       - install -Dm644 data/org.dsdtoolbox.DsdToolbox.metainfo.xml /app/share/metainfo/org.dsdtoolbox.DsdToolbox.metainfo.xml
     sources:

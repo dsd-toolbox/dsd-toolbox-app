@@ -1,10 +1,15 @@
 //! The engines: one module per kind of job. Each `run` blocks the calling worker thread,
 //! reports through a [`Ctx`] and stops soon after the cancel flag is set.
 
+pub mod analyse;
 pub mod convert;
+pub mod disc;
+pub mod flac;
 pub mod iso;
+pub mod m4a;
 pub mod measure;
 pub mod ps3;
+pub mod tags;
 pub mod upsample;
 
 use std::path::{Path, PathBuf};
@@ -40,8 +45,13 @@ impl std::error::Error for EngineError {}
 pub struct EngineOutput {
     pub outputs: Vec<PathBuf>,
     pub detail: String,
+    /// Structured result for the shell, if the engine has one.
+    pub data: Option<serde_json::Value>,
 }
 
+// DEDUP: progress and cancel exist three more times: dsd_measure::control::Control (fraction, cancelled),
+// dsd_toolbox_sacd::CancelToken + Event, and the closures of dsd2pcm / dsd-upsample. `Ctx` adapts each one
+// (see analyse.rs Bridge, disc.rs with_token); a shared progress/cancel crate would remove the adapters.
 type Sink = Box<dyn Fn(f64, &str) + Send + Sync>;
 
 /// The handle an engine gets: a progress sink and the cancel flag.
@@ -113,27 +123,4 @@ pub fn sanitize(s: &str) -> String {
 
 pub(crate) fn ensure_dir(p: &Path) -> Result<(), EngineError> {
     std::fs::create_dir_all(p).map_err(|e| EngineError::Failed(format!("cannot create {}: {e}", p.display())))
-}
-
-/// Finds an executable on `PATH` (or at an explicit path).
-pub fn which(name: &str) -> Option<PathBuf> {
-    let p = Path::new(name);
-    if p.components().count() > 1 {
-        return p.is_file().then(|| p.to_path_buf());
-    }
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let c = dir.join(name);
-        if c.is_file() {
-            return Some(c);
-        }
-        #[cfg(windows)]
-        {
-            let c = dir.join(format!("{name}.exe"));
-            if c.is_file() {
-                return Some(c);
-            }
-        }
-    }
-    None
 }

@@ -26,7 +26,7 @@ This package contains the graphical application.
 Summary:        Terminal version of DSD Toolbox
 
 %description tui
-Terminal version of DSD Toolbox (dsd-toolbox-tui), statically linked.
+Terminal version of DSD Toolbox (dsd-toolbox-tui).
 
 %prep
 
@@ -36,7 +36,8 @@ Terminal version of DSD Toolbox (dsd-toolbox-tui), statically linked.
 install -Dm755 %{stagedir}/bin/dsd-toolbox-tauri %{buildroot}%{_bindir}/dsd-toolbox-tauri
 install -Dm755 %{stagedir}/bin/dsd-toolbox-tui %{buildroot}%{_bindir}/dsd-toolbox-tui
 install -Dm644 %{datadir_src}/%{appid}.desktop %{buildroot}%{_datadir}/applications/%{appid}.desktop
-install -Dm644 %{datadir_src}/%{appid}.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/%{appid}.png
+mkdir -p %{buildroot}%{_datadir}/icons
+cp -r %{datadir_src}/icons/hicolor %{buildroot}%{_datadir}/icons/
 install -Dm644 %{datadir_src}/%{appid}.metainfo.xml %{buildroot}%{_metainfodir}/%{appid}.metainfo.xml
 
 %check
@@ -46,7 +47,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %files
 %{_bindir}/dsd-toolbox-tauri
 %{_datadir}/applications/%{appid}.desktop
-%{_datadir}/icons/hicolor/256x256/apps/%{appid}.png
+%{_datadir}/icons/hicolor/*/apps/%{appid}.*
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %files tui

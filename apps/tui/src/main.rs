@@ -14,9 +14,7 @@ use ratatui::crossterm::execute;
 use std::time::{Duration, Instant};
 
 pub fn default_out() -> String {
-    std::env::var("HOME")
-        .map(|h| format!("{}/Music/DSD Toolbox", h))
-        .unwrap_or_default()
+    dsd_toolbox_core::default_output_dir().display().to_string()
 }
 
 /// True when the locale does not promise UTF-8 (LC_ALL, then LC_CTYPE, then LANG; none set means C).
@@ -50,39 +48,30 @@ pub fn make_engine(demo: bool) -> Box<dyn engine::Engine> {
     }
 }
 
-const HELP: &str = "usage: dsd-toolbox-tui [--ascii] [--demo] [--out DIR] [--dump DIR] [FILE.dsf|FILE.dff ...]
-
-  --ascii     draw with plain ASCII (also automatic when the locale is not UTF-8)
-  --demo      simulate all work with timers instead of using the core
-  --out DIR   output folder (default ~/Music/DSD Toolbox)
-  --dump DIR  render every page to text files and exit (no terminal needed)
-
-Press ? inside for keys. NO_COLOR is respected.";
+/// DSD Toolbox terminal app. Press ? inside for keys; NO_COLOR is respected.
+#[derive(clap::Parser)]
+#[command(name = "dsd-toolbox-tui", version)]
+struct Cli {
+    /// Draw with plain ASCII (also automatic when the locale is not UTF-8)
+    #[arg(long)]
+    ascii: bool,
+    /// Simulate all work with timers instead of using the core
+    #[arg(long)]
+    demo: bool,
+    /// Output folder (default ~/Music/DSD Toolbox)
+    #[arg(long, value_name = "DIR")]
+    out: Option<String>,
+    /// Render every page to text files and exit (no terminal needed)
+    #[arg(long, value_name = "DIR")]
+    dump: Option<String>,
+    /// DSF or DFF files to add
+    #[arg(value_name = "FILE.dsf|FILE.dff")]
+    files: Vec<String>,
+}
 
 fn main() -> std::io::Result<()> {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--version") {
-        println!("dsd-toolbox-tui {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{}", HELP);
-        return Ok(());
-    }
-    let mut take = |flag: &str| -> Option<String> {
-        let i = args.iter().position(|a| a == flag)?;
-        args.remove(i);
-        if i < args.len() {
-            Some(args.remove(i))
-        } else {
-            None
-        }
-    };
-    let dump = take("--dump");
-    let out = take("--out");
-    let flag = |args: &mut Vec<String>, f: &str| args.iter().position(|a| a == f).map(|i| args.remove(i)).is_some();
-    let ascii_flag = flag(&mut args, "--ascii");
-    let demo = flag(&mut args, "--demo");
+    let cli = <Cli as clap::Parser>::parse();
+    let (dump, out, args, ascii_flag, demo) = (cli.dump, cli.out, cli.files, cli.ascii, cli.demo);
     let ascii = ascii_flag || locale_is_ascii();
     if let Some(dir) = dump {
         return snapshot::dump(&dir, &args, ascii_flag, demo);

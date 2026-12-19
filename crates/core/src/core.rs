@@ -2,7 +2,7 @@
 //! No UI types. A shell calls [`Core::submit`] and friends, and reads [`Event`]s from the
 //! receiver that [`Core::new`] returns (or polls [`Core::jobs`]).
 
-use crate::engine::ps3::{self, NotYet, Ps3Backend};
+use crate::engine::ps3::{self, Ps3Backend, SacdPs3};
 use crate::engine::{self, Ctx, EngineError, EngineOutput};
 use crate::model::*;
 use std::path::{Path, PathBuf};
@@ -42,17 +42,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// `~/Music/DSD Toolbox` (or the user profile on Windows).
 pub fn default_output_dir() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     home.join("Music").join("DSD Toolbox")
 }
 
 impl Core {
-    /// A core with the beta's backends: scarletbook for ISO files, no PS3 copy yet.
+    /// A core with the built-in backends: the Rust SACD crate for ISO files and PS3.
     pub fn new() -> (Core, Receiver<Event>) {
-        Core::with_ps3_backend(Arc::new(NotYet))
+        Core::with_ps3_backend(Arc::new(SacdPs3))
     }
 
     /// A core with another PS3 backend (the future Rust client, or a test double).
@@ -89,6 +86,7 @@ impl Core {
             JobSpec::DiscIso(s) => file_name(&s.iso),
             JobSpec::DiscPs3(s) => format!("{}:{}", s.host, s.port),
             JobSpec::Measure(s) => s.converter.clone(),
+            JobSpec::Analyse(s) => file_name(&s.input),
         };
         let job_ev;
         let id;
@@ -226,6 +224,7 @@ impl Core {
                 duration_ms: dur,
                 outcome,
                 detail: out.detail,
+                data: out.data,
             };
             let ev = rec.job.clone();
             st.results.push(result.clone());
@@ -352,6 +351,11 @@ impl Core {
         }
     }
 
+    /// Lists the disc in a PS3 (areas and tracks), through the Rust SACD Ripper client.
+    pub fn probe_ps3(&self, host: &str, port: u16) -> Result<DiscInfo, String> {
+        self.inner.ps3.probe(host, port).map_err(|e| e.to_string())
+    }
+
     pub fn ps3_tool(&self) -> ToolStatus {
         self.inner.ps3.status()
     }
@@ -381,5 +385,6 @@ fn run_engine(spec: &JobSpec, ctx: &Ctx, ps3: &dyn Ps3Backend) -> Result<EngineO
         JobSpec::DiscIso(s) => engine::iso::run(s, ctx),
         JobSpec::DiscPs3(s) => ps3.copy(s, ctx),
         JobSpec::Measure(s) => engine::measure::run(s, ctx),
+        JobSpec::Analyse(s) => engine::analyse::run(s, ctx),
     }
 }

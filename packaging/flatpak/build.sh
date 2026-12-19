@@ -12,7 +12,8 @@ flatpak build-init "$work/build" "$app" org.gnome.Platform org.gnome.Platform 51
 f=$work/build/files
 install -Dm755 "$here/stage/bin/dsd-toolbox-tauri" "$f/bin/dsd-toolbox-tauri"
 install -Dm755 "$here/stage/bin/dsd-toolbox-tui" "$f/bin/dsd-toolbox-tui"
-install -Dm644 "$here/data/$app.png" "$f/share/icons/hicolor/256x256/apps/$app.png"
+mkdir -p "$f/share/icons"
+cp -r "$here/data/icons/hicolor" "$f/share/icons/"
 install -Dm644 "$here/data/$app.desktop" "$f/share/applications/$app.desktop"
 install -Dm644 "$here/data/$app.metainfo.xml" "$f/share/metainfo/$app.metainfo.xml"
 flatpak build-finish "$work/build" --command=dsd-toolbox-tauri \

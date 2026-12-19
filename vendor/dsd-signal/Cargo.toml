@@ -1,0 +1,13 @@
+[package]
+name = "dsd-signal"
+description = "scipy.signal-compatible DSP routines (resample_poly, firwin, butter, sosfilt, fftconvolve, welch, find_peaks, windows) matched to scipy's numbers"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.80"
+
+[dependencies]
+realfft = "3"
+rustfft = "6"
+num-complex = "0.4"
+

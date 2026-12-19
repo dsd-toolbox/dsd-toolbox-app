@@ -465,7 +465,11 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
     } else {
         head.push(Line::from(vec![
             Span::styled("Address ", th.dim()),
-            Span::raw(d.host.clone()),
+            Span::raw(if d.host.is_empty() {
+                "(not set)".to_string()
+            } else {
+                d.host.clone()
+            }),
             Span::styled("  Port ", th.dim()),
             Span::raw(d.port.clone()),
             Span::styled("   (e) edit", th.dim()),

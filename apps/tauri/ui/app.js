@@ -14,10 +14,10 @@ const ICONS = {
 };
 const PAGES = ['Copy a disc', 'Convert', 'Upsample', 'Results', 'Measure'];
 const CONVERT_PRESETS = [];
-for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['aiff', 'AIFF']])
+for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['aiff', 'AIFF'], ['alac', 'ALAC (m4a)']])
   for (const [hz, khz] of [[88200, '88.2'], [176400, '176.4'], [352800, '352.8']])
-    for (const bits of [24, 16]) {
-      const ok = !(fmt === 'flac' && hz > 96000);
+    for (const bits of fmt === 'alac' ? [16] : [24, 16]) {
+      const ok = true;
       CONVERT_PRESETS.push([`${label} ${bits}-bit / ${khz} kHz`, ok, ok ? '' : 'FLAC output is limited to 88.2 kHz', { rate_hz: hz, format: fmt, bits }]);
     }
 const UPSAMPLE_PRESETS = [['DSD64 (PCM input only)', true, '', 64], ['DSD128', true, '', 128], ['DSD256', true, '', 256]];
@@ -27,8 +27,8 @@ const st = {
   page: 'Convert', outDir: '', results: [], jobs: {},
   convert: { files: [], preset: CONVERT_PRESETS[0][0] },
   upsample: { files: [], preset: 'DSD128' },
-  measure: { status: null },
-  disc: { tab: 'iso', iso: '', info: null, area: 'stereo', host: '', port: 2002, ps3: null, fmt: 'dsf', jobId: null, err: '' },
+  measure: { status: null, file: '', spectrum: true, jobId: null },
+  disc: { tab: 'iso', iso: '', info: null, area: 'stereo', host: '', port: 2002, ps3info: null, connecting: false, lookup: true, fmt: 'dsf', jobId: null, err: '' },
 };
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3500); }
@@ -49,7 +49,7 @@ document.addEventListener('keydown', e => {
 });
 
 // ---- dialogs
-const EXTS = { Convert: ['dsf', 'dff'], Upsample: ['dsf', 'dff', 'wav', 'flac'] };
+const EXTS = { Convert: ['dsf', 'dff'], Upsample: ['dsf', 'dff', 'wav', 'flac', 'aif', 'aiff', 'm4a', 'mp3', 'aac', 'ogg'] };
 async function pickFiles(q) {
   const sel = await shell.openFiles(q === st.upsample ? EXTS.Upsample : EXTS.Convert);
   if (sel.length) await addFiles(q, sel);
@@ -105,7 +105,7 @@ function queueCard(q, kind, presets) {
   const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(q.preset)}</span><progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress><span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
   const has = s => q.files.some(f => f.jobId && fstate(f) === s);
   const fresh = q.files.some(f => !f.jobId);
-  const note = kind === 'Convert' ? 'Output: WAV, FLAC (88.2 kHz only) or AIFF, 16 or 24 bit (16-bit is dithered). Input must be DSD64.' : 'DSD input goes to DSD128 and up; DSD64 output needs a WAV or FLAC input.';
+  const note = kind === 'Convert' ? 'Output: WAV, AIFF, FLAC or ALAC (16-bit only), 16 or 24 bit (16-bit is dithered). Input must be DSD64.' : 'DSD input goes to DSD128 and up; DSD64 output needs a PCM input (WAV, FLAC, AIFF, ALAC, MP3, AAC or Ogg Vorbis).';
   return `
   <div class="card row">
     <label class="f">Preset<select id="preset" aria-label="Preset">${presets.map(([n, en, tip]) => `<option ${en ? '' : 'disabled'} ${n === q.preset ? 'selected' : ''} ${tip ? `title="${esc(tip)}"` : ''}>${esc(n)}</option>`).join('')}</select></label>
@@ -114,7 +114,7 @@ function queueCard(q, kind, presets) {
     <button class="btn" id="add">Add files…</button>
   </div>
   <div class="card">
-    <div class="drop" id="drop" aria-label="Drop zone">Drop ${kind === 'Convert' ? 'DSF or DFF' : 'DSF, DFF, WAV or FLAC'} files here</div>
+    <div class="drop" id="drop" aria-label="Drop zone">Drop ${kind === 'Convert' ? 'DSF or DFF' : 'DSF, DFF, WAV, FLAC, AIFF, M4A, MP3, AAC or OGG'} files here</div>
     ${q.files.length ? `<ul class="queue" aria-label="Queue">${rows}</ul>` : '<div class="empty">The queue is empty.</div>'}
     <p class="muted" style="margin:8px 0 0">${note}</p>
   </div>
@@ -152,10 +152,18 @@ function onJob(j) {
     const prev = q._busy; q._busy = busy(q);
     if (prev !== q._busy || j.state !== 'running') render();
   } else if (st.page === 'Copy a disc' && st.disc.jobId === j.id) render();
+  else if (st.page === 'Measure' && st.measure.jobId === j.id) render();
 }
 
 // ---- pages
-const kindName = { convert: 'Convert', upsample: 'Upsample', disc_iso: 'Copy a disc', disc_ps3: 'Copy a disc (PS3)', measure: 'Measure' };
+function spectrumSvg(sp) {
+  const W = 640, H = 200, f = sp.f, lo = Math.log10(f[0]), hi = Math.log10(f[f.length - 1]);
+  const all = sp.db.flat(), top = Math.ceil(Math.max(...all) / 10) * 10, bot = Math.max(top - 120, Math.floor(Math.min(...all) / 10) * 10);
+  const x = v => (Math.log10(v) - lo) / (hi - lo) * W, y = v => (top - Math.max(v, bot)) / (top - bot) * H;
+  const lines = sp.db.map((ch, i) => `<polyline fill="none" stroke="${i ? '#e08a2c' : 'var(--accent)'}" stroke-width="1.4" points="${ch.map((v, k) => x(f[k]).toFixed(1) + ',' + y(v).toFixed(1)).join(' ')}"/>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="Spectrum, ${bot} to ${top} dB, ${f[0].toFixed(0)} Hz to ${(f[f.length - 1] / 1000).toFixed(0)} kHz" style="width:100%;max-width:${W}px;margin-top:12px"><rect width="${W}" height="${H}" fill="none" stroke="currentColor" opacity=".25"/>${lines}<text x="2" y="${H + 14}" font-size="11" fill="currentColor">${f[0].toFixed(0)} Hz</text><text x="${W - 2}" y="${H + 14}" font-size="11" text-anchor="end" fill="currentColor">${(f[f.length - 1] / 1000).toFixed(0)} kHz (log)</text><text x="4" y="12" font-size="11" fill="currentColor">${top} dB</text><text x="4" y="${H - 4}" font-size="11" fill="currentColor">${bot} dB</text></svg>`;
+}
+const kindName = { analyse: 'Measure', convert: 'Convert', upsample: 'Upsample', disc_iso: 'Copy a disc', disc_ps3: 'Copy a disc (PS3)', measure: 'Measure' };
 const fmtDur = ms => (ms / 1000).toFixed(1) + ' s';
 const fmtSecs = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
 
@@ -169,29 +177,56 @@ const pages = {
     return [`<h1>Upsample</h1><p class="sub">Raise DSD files to a higher DSD rate.</p>` + queueCard(q, 'Upsample', UPSAMPLE_PRESETS), () => wireQueue(q, 'Upsample')];
   },
   Measure() {
-    const m = st.measure.status;
-    const msg = m ? m.tool.problem || '' : '';
+    const m = st.measure;
+    const job = m.jobId && st.jobs[m.jobId];
+    const res = m.jobId && st.results.find(r => r.id === m.jobId);
+    const running = job && ['queued', 'running'].includes(job.state);
+    const d = res && res.outcome === 'done' && res.data;
+    const db = v => (v === null || v === undefined ? 'n/a' : Number(v).toFixed(2));
+    const per = a => (a || []).map(db).join(' / ');
+    let out = '';
+    if (job && running) out = `<div class="card"><progress max="100" value="${job.pct}" aria-label="Analysis progress"></progress> <span class="state running">${Math.round(job.pct)}%</span><p class="muted" style="margin:6px 0 0">${esc(job.message)}</p></div>`;
+    else if (job && job.state === 'failed') out = `<div class="card"><p style="color:var(--bad,#c33)">${esc(job.message)}</p></div>`;
+    else if (job && job.state === 'cancelled') out = '<div class="card"><p class="muted">Cancelled.</p></div>';
+    else if (d) out = `<div class="card"><h2 style="margin-top:0;font-size:16px">${esc(d.name || res.name)}</h2>
+      <dl class="kv"><dt>Format</dt><dd>${esc(d.file.format)}, ${(d.file.rate / 1e6).toFixed(4)} MHz, ${d.file.channels} ch, ${d.file.seconds} s</dd>
+      <dt>Peak</dt><dd>${db(d.level_overall.peak_dbfs)} dBFS (${db(d.level_overall.peak_db_sacd)} dB SACD)</dd>
+      <dt>RMS</dt><dd>${db(d.level_overall.rms_dbfs)} dBFS (${db(d.level_overall.rms_db_sacd)} dB SACD)</dd>
+      <dt>Crest factor</dt><dd>${per((d.levels || []).map(l => l.crest_db))} dB (per channel)</dd>
+      <dt>Dynamic range</dt><dd>${d.dr ? esc(typeof d.dr.dr === 'number' ? 'DR' + d.dr.dr : JSON.stringify(d.dr.dr)) : esc((d.not_run && d.not_run.dr) || 'n/a')}</dd>
+      <dt>Bitstream power</dt><dd>${(d.bands || []).map(b => `${esc(b.band)}: ${per(b.db)} dB`).join('<br>')}</dd>
+      <dt>SHA-256</dt><dd><code style="word-break:break-all">${esc(d.sha256)}</code></dd></dl>
+      ${d.spectrum ? spectrumSvg(d.spectrum) : ''}
+      <p class="muted" style="margin:8px 0 0">Saved as ${esc(res.output)}</p></div>`;
     return [`<h1>Measure</h1><p class="sub">Check what a converter does to your files.</p>
-    <div class="card"><div class="empty">${esc(msg || LATER)}.<br>The measurement engine is not part of this beta.</div></div>`, () => {}];
+    <div class="card row"><span class="path" style="max-width:60ch" title="${esc(m.file)}">${esc(m.file || 'No file chosen')}</span><button class="btn" id="mfile">Choose a DSF or DFF file…</button>
+      <label class="row" style="gap:6px"><input type="checkbox" id="mspec" ${m.spectrum ? 'checked' : ''}> Include the spectrum</label>
+      <span class="spacer"></span>${running ? '<button class="btn" id="mstop">Cancel</button>' : ''}<button class="btn primary" id="mrun" ${m.file && !running ? '' : 'disabled'}>Analyse</button></div>
+    ${out}
+    <div class="card"><div class="empty">Measuring a converter (tone, noise, linearity, null test) is coming in a later beta.</div></div>`,
+    () => {
+      $('#mfile').onclick = async () => { const sel = await shell.openFiles(['dsf', 'dff']); if (sel.length) { m.file = sel[0]; m.jobId = null; render(); } };
+      $('#mspec').onchange = e => { m.spectrum = e.target.checked; };
+      if ($('#mstop')) $('#mstop').onclick = () => shell.cancel(m.jobId);
+      $('#mrun').onclick = async () => { m.jobId = await shell.submit({ kind: 'analyse', input: m.file, out_dir: st.outDir, spectrum: m.spectrum }); render(); };
+    }];
   },
   'Copy a disc'() {
     const d = st.disc;
     const job = d.jobId && st.jobs[d.jobId];
-    let body;
-    if (d.tab === 'iso') {
-      const areas = d.info ? d.info.areas : [];
-      const cur = areas.find(a => a.area === d.area) || areas[0];
-      body = `<div class="row"><span class="path" style="max-width:60ch">${esc(d.iso || 'No ISO chosen')}</span><button class="btn" id="isopick">Choose ISO…</button></div>
-        ${d.err ? `<p style="color:var(--bad,#c33)">${esc(d.err)}</p>` : ''}
-        ${d.info ? `<div class="card" style="margin:16px 0 0;background:var(--bg)"><strong>${esc(d.info.title || 'Untitled disc')}</strong>
+    const info = d.tab === 'iso' ? d.info : d.ps3info;
+    const areas = info ? info.areas : [];
+    const cur = areas.find(a => a.area === d.area) || areas[0];
+    const listing = info ? `<div class="card" style="margin:16px 0 0;background:var(--bg)"><strong>${esc(info.title || 'Untitled disc')}</strong>
           <dl class="kv" style="margin-top:8px"><dt>Areas</dt><dd>${areas.map(a => `${a.area === 'stereo' ? 'Stereo' : 'Multichannel'} (${a.channels} ch, ${a.tracks.length} tracks)`).join(', ') || 'none'}</dd></dl>
           ${areas.length > 1 ? `<label class="f">Area<select id="area">${areas.map(a => `<option value="${a.area}" ${cur && a.area === cur.area ? 'selected' : ''}>${a.area === 'stereo' ? 'Stereo' : 'Multichannel'}</option>`).join('')}</select></label>` : ''}
-          ${cur ? `<ol class="tracks" style="margin:8px 0 0;padding-left:1.4em">${cur.tracks.map(t => `<li>${esc(t.title || 'Track ' + t.number)} <span class="muted">${fmtSecs(t.seconds)}</span></li>`).join('')}</ol>` : ''}</div>` : ''}`;
+          ${cur ? `<ol class="tracks" style="margin:8px 0 0;padding-left:1.4em">${cur.tracks.map(t => `<li>${esc(t.title || 'Track ' + t.number)} <span class="muted">${fmtSecs(t.seconds)}</span></li>`).join('')}</ol>` : ''}</div>` : '';
+    const err = d.err ? `<p style="color:var(--bad,#c33)">${esc(d.err)}</p>` : '';
+    let body;
+    if (d.tab === 'iso') {
+      body = `<div class="row"><span class="path" style="max-width:60ch">${esc(d.iso || 'No ISO chosen')}</span><button class="btn" id="isopick">Choose ISO…</button></div>${err}${listing}`;
     } else {
-      const p = d.ps3;
-      body = `<div class="row"><label class="f">Address<input type="text" id="host" value="${esc(d.host)}" placeholder="PS3 address"></label><label class="f">Port<input type="number" id="port" value="${d.port}" style="min-width:90px;width:90px"></label><button class="btn" id="conn" style="align-self:flex-end">Check</button></div>
-        <p class="muted">${p ? esc(p.message) : ''}</p>
-        <div class="empty">Copying from a PS3 is coming in a later beta.</div>`;
+      body = `<div class="row"><label class="f">Address<input type="text" id="host" value="${esc(d.host)}" placeholder="PS3 address"></label><label class="f">Port<input type="number" id="port" value="${d.port}" style="min-width:90px;width:90px"></label><button class="btn primary" id="conn" style="align-self:flex-end" ${d.connecting ? 'disabled' : ''}>${d.connecting ? 'Connecting…' : 'Connect'}</button></div>${err}${listing}`;
     }
     const prog = job ? `<div class="card"><progress max="100" value="${job.pct}" aria-label="Copy progress"></progress> <span class="state ${job.state}">${job.state === 'running' ? Math.round(job.pct) + '%' : job.state[0].toUpperCase() + job.state.slice(1)}</span><p class="muted" style="margin:6px 0 0">${esc(job.message)}</p></div>` : '';
     const running = job && ['queued', 'running'].includes(job.state);
@@ -201,22 +236,33 @@ const pages = {
       <button class="tab" role="tab" data-t="ps3" aria-selected="${d.tab === 'ps3'}">PS3 / SACD Ripper</button></div>${body}</div>
     <div class="card row"><label class="f">Format<select id="fmt"><option value="dsf" ${d.fmt === 'dsf' ? 'selected' : ''}>DSF</option><option value="dff" ${d.fmt === 'dff' ? 'selected' : ''}>DFF</option></select></label>
       <label class="f">Output folder<span class="row"><span class="path" title="${esc(st.outDir)}">${esc(st.outDir)}</span><button class="btn small" id="outbtn">Choose…</button></span></label>
-      <span class="spacer"></span>${running ? '<button class="btn" id="stop">Cancel</button>' : ''}<button class="btn primary" id="copy" ${d.tab === 'iso' && d.info && !running ? '' : 'disabled'}>Copy</button></div>${prog}`,
+      <label class="row" style="gap:6px"><input type="checkbox" id="lookup" ${d.lookup ? 'checked' : ''}> Look up names and cover art (MusicBrainz)</label>
+      <span class="spacer"></span>${running ? '<button class="btn" id="stop">Cancel</button>' : ''}<button class="btn primary" id="copy" ${info && !running ? '' : 'disabled'}>Copy</button></div>${prog}`,
     () => {
-      document.querySelectorAll('.tab').forEach(t => t.onclick = () => { d.tab = t.dataset.t; render(); });
+      document.querySelectorAll('.tab').forEach(t => t.onclick = () => { d.tab = t.dataset.t; d.err = ''; render(); });
       $('#fmt').onchange = e => { d.fmt = e.target.value; };
+      $('#lookup').onchange = e => { d.lookup = e.target.checked; };
       $('#outbtn').onclick = pickOut;
       if ($('#area')) $('#area').onchange = e => { d.area = e.target.value; render(); };
+      const pickArea = i => { d.area = i.areas.some(a => a.area === 'stereo') ? 'stereo' : (i.areas[0] || {}).area; };
       if ($('#isopick')) $('#isopick').onclick = async () => {
         const s = await shell.openIso(); if (!s) return;
         d.iso = s; d.info = null; d.err = '';
-        try { d.info = await shell.probeIso(s); d.area = d.info.areas.some(a => a.area === 'stereo') ? 'stereo' : (d.info.areas[0] || {}).area; } catch (e) { d.err = String(e); }
+        try { d.info = await shell.probeIso(s); pickArea(d.info); } catch (e) { d.err = String(e); }
         render();
       };
-      if ($('#conn')) $('#conn').onclick = async () => { d.host = $('#host').value; d.port = +$('#port').value; d.ps3 = await shell.ps3Status(d.host, d.port); render(); };
+      if ($('#conn')) $('#conn').onclick = async () => {
+        d.host = $('#host').value.trim(); d.port = +$('#port').value; d.ps3info = null; d.err = '';
+        if (!d.host) { d.err = 'Enter the PS3 address.'; render(); return; }
+        d.connecting = true; render();
+        try { d.ps3info = await shell.probePs3(d.host, d.port); pickArea(d.ps3info); } catch (e) { d.err = String(e); }
+        d.connecting = false; render();
+      };
       if ($('#stop')) $('#stop').onclick = () => shell.cancel(d.jobId);
       $('#copy').onclick = async () => {
-        d.jobId = await shell.submit({ kind: 'disc_iso', iso: d.iso, out_dir: st.outDir, area: d.area, tracks: [], container: d.fmt });
+        d.jobId = await shell.submit(d.tab === 'iso'
+          ? { kind: 'disc_iso', iso: d.iso, out_dir: st.outDir, area: d.area, tracks: [], container: d.fmt, lookup: d.lookup }
+          : { kind: 'disc_ps3', host: d.host, port: d.port, out_dir: st.outDir, area: d.area, tracks: [], container: d.fmt, lookup: d.lookup });
         render();
       };
     }];
@@ -250,7 +296,7 @@ function render() {
   st.measure.status = await shell.measureStatus();
   go(PAGES[0]);
   shell.onJob(onJob);
-  shell.onResult(r => { st.results.push(r); if (st.page === 'Results') render(); });
+  shell.onResult(r => { st.results.push(r); if (st.page === 'Results' || st.page === 'Measure') render(); });
   shell.onRemoved(id => { delete st.jobs[id]; });
   shell.onDrop((type, paths) => {
     const el = $('#drop');

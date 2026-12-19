@@ -31,7 +31,10 @@ else
     sudo=
 fi
 
-files="bin/dsd-toolbox-tauri bin/dsd-toolbox-tui share/applications/org.dsdtoolbox.DsdToolbox.desktop share/icons/hicolor/256x256/apps/org.dsdtoolbox.DsdToolbox.png share/metainfo/org.dsdtoolbox.DsdToolbox.metainfo.xml"
+files="bin/dsd-toolbox-tauri bin/dsd-toolbox-tui share/applications/org.dsdtoolbox.DsdToolbox.desktop share/metainfo/org.dsdtoolbox.DsdToolbox.metainfo.xml"
+
+for s in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do files="$files share/icons/hicolor/$s/apps/org.dsdtoolbox.DsdToolbox.png"; done
+files="$files share/icons/hicolor/scalable/apps/org.dsdtoolbox.DsdToolbox.svg"
 
 if [ "$action" = uninstall ]; then
     for f in $files; do $sudo rm -f "$prefix/$f"; done

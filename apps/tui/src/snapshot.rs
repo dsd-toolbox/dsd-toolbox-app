@@ -291,10 +291,12 @@ mod tests {
     }
 
     fn tmpdir(n: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("dsdtb-tui-{}-{}", n, std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        // persisted so the tests can still clean up themselves; tempfile picks a unique name
+        tempfile::Builder::new()
+            .prefix(&format!("dsdtb-tui-{n}-"))
+            .tempdir()
+            .unwrap()
+            .keep()
     }
 
     #[test]
@@ -323,6 +325,90 @@ mod tests {
         std::io::Read::read_exact(&mut std::fs::File::open(&wav).unwrap(), &mut hdr).unwrap();
         assert_eq!(&hdr[0..4], b"RIFF");
         assert_eq!(&hdr[8..12], b"WAVE");
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn real_flac_preset_writes_flac() {
+        let out = tmpdir("flac");
+        let src = format!("{}/test-stereo-dsd64-1khz.dsf", TESTDATA);
+        let mut app = real_app(&[src], &out);
+        k(&mut app, "2ppp"); // WAV 88.2, WAV 176.4, WAV 352.8, FLAC 24-bit
+        assert!(
+            app.model.convert.preset_name().starts_with("FLAC 24-bit"),
+            "{}",
+            app.model.convert.preset_name()
+        );
+        k(&mut app, "s");
+        wait_idle(&mut app);
+        assert_eq!(
+            app.model.convert.files[0].state,
+            State::Done,
+            "{:?}",
+            app.model.convert.files[0].err
+        );
+        let p = std::path::PathBuf::from(&app.model.results[0].out);
+        assert_eq!(p.extension().and_then(|e| e.to_str()), Some("flac"));
+        let mut magic = [0u8; 4];
+        std::io::Read::read_exact(&mut std::fs::File::open(&p).unwrap(), &mut magic).unwrap();
+        assert_eq!(&magic, b"fLaC");
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn real_alac_preset_writes_m4a() {
+        let out = tmpdir("alac");
+        let src = format!("{}/test-stereo-dsd64-1khz.dsf", TESTDATA);
+        let mut app = real_app(&[src], &out);
+        k(&mut app, "2");
+        for _ in 0..crate::core_engine::CONVERT.len() - 1 {
+            k(&mut app, "p");
+        }
+        assert!(
+            app.model.convert.preset_name().starts_with("ALAC"),
+            "{}",
+            app.model.convert.preset_name()
+        );
+        k(&mut app, "s");
+        wait_idle(&mut app);
+        assert_eq!(
+            app.model.convert.files[0].state,
+            State::Done,
+            "{:?}",
+            app.model.convert.files[0].err
+        );
+        let p = std::path::PathBuf::from(&app.model.results[0].out);
+        assert_eq!(p.extension().and_then(|e| e.to_str()), Some("m4a"));
+        let mut hdr = [0u8; 12];
+        std::io::Read::read_exact(&mut std::fs::File::open(&p).unwrap(), &mut hdr).unwrap();
+        assert_eq!(&hdr[4..8], b"ftyp");
+        assert_eq!(&hdr[8..12], b"M4A ");
+        let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn real_hi_res_flac_preset_writes_flac() {
+        let out = tmpdir("flac352");
+        let src = format!("{}/test-stereo-dsd64-1khz.dsf", TESTDATA);
+        let mut app = real_app(&[src], &out);
+        k(&mut app, "2pppp"); // FLAC 24-bit / 176.4 kHz
+        assert!(
+            app.model.convert.preset_name().starts_with("FLAC 24-bit / 176.4"),
+            "{}",
+            app.model.convert.preset_name()
+        );
+        k(&mut app, "s");
+        wait_idle(&mut app);
+        assert_eq!(
+            app.model.convert.files[0].state,
+            State::Done,
+            "{:?}",
+            app.model.convert.files[0].err
+        );
+        let p = std::path::PathBuf::from(&app.model.results[0].out);
+        let mut magic = [0u8; 4];
+        std::io::Read::read_exact(&mut std::fs::File::open(&p).unwrap(), &mut magic).unwrap();
+        assert_eq!(&magic, b"fLaC");
         let _ = std::fs::remove_dir_all(&out);
     }
 

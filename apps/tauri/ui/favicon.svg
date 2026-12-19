@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>DSD Toolbox</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b4596"/>
+      <stop offset="1" stop-color="#0e1a42"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8dbaff"/>
+      <stop offset="1" stop-color="#3a78f5"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <!-- the disc seen from above: a thick ring (outer 200, inner 150) -->
+  <path fill="url(#ring)" fill-rule="evenodd" d="M256 56a200 200 0 1 0 0 400a200 200 0 1 0 0-400zM256 106a150 150 0 1 1 0 300a150 150 0 1 1 0-300z"/>
+  <!-- the one-bit stream: a square wave inside it -->
+  <path fill="none" stroke="#ffffff" stroke-width="26" stroke-linejoin="miter" d="M130 300H166V212H238V300H274V212H310V300H346V212H382"/>
+</svg>

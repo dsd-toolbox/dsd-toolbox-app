@@ -150,6 +150,7 @@ fn iso_probe_and_extract() {
         out_dir: dir.path().into(),
         area: None,
         tracks: vec![],
+        lookup: false,
         container: DsdContainer::Dsf,
     }));
     let j = core.wait(id, T).unwrap();
@@ -169,6 +170,7 @@ fn iso_probe_and_extract() {
         area: None,
         tracks: vec![2],
         container: DsdContainer::Dff,
+        lookup: false,
     }));
     assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
     let o = core.results().last().unwrap().outputs[0].clone();
@@ -176,7 +178,7 @@ fn iso_probe_and_extract() {
 }
 
 #[test]
-fn measure_and_ps3_say_later_beta() {
+fn measure_says_later_beta() {
     let (core, _rx) = Core::new();
     assert!(!core.measure_status().tool.installed);
     assert!(core.measure_status().tool.problem.contains("later beta"));
@@ -188,15 +190,105 @@ fn measure_and_ps3_say_later_beta() {
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Failed);
     assert!(j.message.contains("later beta"));
+}
+
+fn simulator(rate: f64) -> dsd_toolbox_sacd::ps3::sim::Simulator {
+    use dsd_toolbox_sacd::ps3::sim::{SimOptions, Simulator};
+    use dsd_toolbox_sacd::source::{open_disc, Ctx, IsoSource};
+    use dsd_toolbox_sacd::{CancelToken, DiscSource, Want};
+    let iso = testdata("full-text.iso");
+    let opened = IsoSource(iso.clone())
+        .open(
+            Want::Toc,
+            &mut Ctx {
+                cancel: &CancelToken::new(),
+                events: &mut |_| {},
+                workdir: &std::env::temp_dir(),
+            },
+        )
+        .unwrap();
+    let disc = open_disc(&opened.image).unwrap();
+    let mut o = SimOptions::new(iso);
+    o.bind = "127.0.0.1:0".parse().unwrap();
+    o.areas = disc
+        .toc()
+        .areas
+        .iter()
+        .map(|a| (i64::from(a.audio_start_lsn), i64::from(a.audio_end_lsn)))
+        .collect();
+    o.rate = rate;
+    Simulator::start(o).unwrap()
+}
+
+#[test]
+fn ps3_probe_and_copy_through_the_simulator() {
+    let mut sim = simulator(0.0);
+    let (host, port) = (sim.address.ip().to_string(), sim.address.port());
+    let (core, _rx) = Core::new();
+    assert!(core.ps3_status(&host, port).reachable);
+    let info = core.probe_ps3(&host, port).unwrap();
+    assert_eq!(info.title, "Album title");
+    assert_eq!(info.areas[0].tracks.len(), 3);
+    let dir = tempfile::tempdir().unwrap();
     let id = core.submit(JobSpec::DiscPs3(Ps3Spec {
-        host: "127.0.0.1".into(),
-        port: 1,
-        out_dir: std::env::temp_dir(),
-        format: Ps3Format::Dsf,
+        host,
+        port,
+        out_dir: dir.path().into(),
+        container: DsdContainer::Dsf,
         area: None,
         tracks: vec![],
+        lookup: false,
     }));
-    assert!(core.wait(id, T).unwrap().message.contains("later beta"));
+    let j = core.wait(id, T).unwrap();
+    assert_eq!(j.state, JobState::Done, "{}", j.message);
+    let r = &core.results()[0];
+    assert_eq!(r.outputs.len(), 3);
+    for o in &r.outputs {
+        assert_eq!(&std::fs::read(o).unwrap()[..4], b"DSD ");
+    }
+    // no temporary copy of the disc is left behind
+    let left: Vec<_> = walk(dir.path())
+        .into_iter()
+        .filter(|p| !r.outputs.contains(&p.display().to_string()))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    sim.stop();
+}
+
+#[test]
+fn ps3_copy_can_be_cancelled() {
+    let mut sim = simulator(20_000.0); // bytes per second: the copy takes a minute
+    let (host, port) = (sim.address.ip().to_string(), sim.address.port());
+    let (core, _rx) = Core::new();
+    let dir = tempfile::tempdir().unwrap();
+    let id = core.submit(JobSpec::DiscPs3(Ps3Spec {
+        host,
+        port,
+        out_dir: dir.path().into(),
+        container: DsdContainer::Dsf,
+        area: None,
+        tracks: vec![],
+        lookup: false,
+    }));
+    std::thread::sleep(Duration::from_millis(800));
+    core.cancel(id);
+    let j = core.wait(id, Duration::from_secs(20)).unwrap();
+    assert_eq!(j.state, JobState::Cancelled);
+    assert!(walk(dir.path()).is_empty(), "{:?}", walk(dir.path()));
+    sim.stop();
+}
+
+fn walk(d: &Path) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    for e in std::fs::read_dir(d).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            v.extend(walk(&p));
+        } else {
+            v.push(p);
+        }
+    }
+    v
 }
 
 // ---- formats
@@ -293,20 +385,17 @@ fn flac_16_matches_wav_16_and_is_dithered_24() {
 }
 
 #[test]
-fn flac_above_96k_is_refused_with_a_clear_message() {
-    let dir = tempfile::tempdir().unwrap();
-    let (core, _rx) = Core::new();
-    let id = core.submit(JobSpec::Convert(ConvertSpec {
-        input: testdata("test-stereo-dsd64-440hz.dsf"),
-        out_dir: dir.path().into(),
-        rate_hz: 352_800,
-        format: PcmFormat::Flac,
-        bits: 24,
-    }));
-    let j = core.wait(id, T).unwrap();
-    assert_eq!(j.state, JobState::Failed);
-    assert!(j.message.contains("88.2 kHz"), "{}", j.message);
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+fn flac_hi_res_is_bit_exact_with_wav() {
+    for rate in [176_400u32, 352_800] {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = run_convert(PcmFormat::Wav, 24, rate, dir.path());
+        let flac = run_convert(PcmFormat::Flac, 24, rate, dir.path());
+        let (wc, wr, w) = wav_samples(&wav);
+        let (fc, fr, fb, f) = flac_samples(&flac);
+        assert_eq!((wc, wr, fb), (fc, fr, 24));
+        assert_eq!(fr, rate);
+        assert!(w == f, "FLAC at {rate} Hz differs from WAV");
+    }
 }
 
 #[test]
@@ -354,4 +443,255 @@ fn convert_cancel_removes_temp_files_for_flac() {
     if j.state == JobState::Cancelled {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
+}
+
+fn decode_f64(path: &Path) -> (u32, u32, Vec<f64>) {
+    use symphonia::core::codecs::audio::AudioDecoderOptions;
+    use symphonia::core::formats::probe::Hint;
+    use symphonia::core::formats::{FormatOptions, TrackType};
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    let mss = MediaSourceStream::new(Box::new(std::fs::File::open(path).unwrap()), Default::default());
+    let mut fmt = symphonia::default::get_probe()
+        .probe(&Hint::new(), mss, FormatOptions::default(), MetadataOptions::default())
+        .unwrap();
+    let track = fmt.default_track(TrackType::Audio).unwrap();
+    let params = track.codec_params.as_ref().unwrap().audio().unwrap().clone();
+    let id = track.id;
+    let mut dec = symphonia::default::get_codecs()
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
+        .unwrap();
+    let (mut out, mut ch, mut rate) = (Vec::new(), 0, 0);
+    while let Some(p) = fmt.next_packet().unwrap() {
+        if p.track_id != id {
+            continue;
+        }
+        let b = dec.decode(&p).unwrap();
+        ch = b.spec().channels().count() as u32;
+        rate = b.spec().rate();
+        let mut v = vec![0f64; b.samples_interleaved()];
+        b.copy_to_slice_interleaved(&mut v);
+        out.extend(v);
+    }
+    (ch, rate, out)
+}
+
+#[test]
+fn alac_16_decodes_bit_identical_to_wav_16() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = run_convert(PcmFormat::Wav, 16, 88_200, dir.path());
+    let m4a = run_convert(PcmFormat::Alac, 16, 88_200, dir.path());
+    let (_, _, w) = wav_samples(&wav);
+    let (c, r, d) = decode_f64(&m4a);
+    assert_eq!((c, r), (2, 88_200));
+    assert_eq!(d.len(), w.len());
+    let got: Vec<i32> = d.iter().map(|x| (x * 32768.0).round() as i32).collect();
+    assert!(got == w, "ALAC samples differ from WAV samples");
+    let b = std::fs::read(&m4a).unwrap();
+    assert_eq!(&b[4..8], b"ftyp");
+}
+
+#[test]
+fn alac_24_is_refused_clearly() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _rx) = Core::new();
+    let id = core.submit(JobSpec::Convert(ConvertSpec {
+        input: testdata("test-stereo-dsd64-440hz.dsf"),
+        out_dir: dir.path().into(),
+        rate_hz: 88_200,
+        format: PcmFormat::Alac,
+        bits: 24,
+    }));
+    let j = core.wait(id, T).unwrap();
+    assert_eq!(j.state, JobState::Failed);
+    assert!(j.message.contains("16-bit only"));
+}
+
+/// A copy of a test DSF with an ID3v2.3 tag (title, artist, album) appended and pointed to.
+fn tagged_dsf(dir: &Path) -> PathBuf {
+    tagged_dsf_with(dir, false)
+}
+
+const FAKE_JPEG: &[u8] = b"\xFF\xD8\xFF\xE0fake-cover-bytes\xFF\xD9";
+
+fn tagged_dsf_with(dir: &Path, cover: bool) -> PathBuf {
+    let mut b = std::fs::read(testdata("test-stereo-dsd64-440hz.dsf")).unwrap();
+    assert_eq!(u64::from_le_bytes(b[20..28].try_into().unwrap()), 0, "test file has no tag yet");
+    let frame = |id: &[u8; 4], t: &str| {
+        let mut f = id.to_vec();
+        f.extend_from_slice(&(t.len() as u32 + 1).to_be_bytes());
+        f.extend_from_slice(&[0, 0, 3]);
+        f.extend_from_slice(t.as_bytes());
+        f
+    };
+    let mut body = frame(b"TIT2", "Test Title");
+    body.extend(frame(b"TPE1", "Test Artist"));
+    body.extend(frame(b"TALB", "Test Album"));
+    if cover {
+        let mut d = vec![0u8];
+        d.extend_from_slice(b"image/jpeg\0\x03front\0");
+        d.extend_from_slice(FAKE_JPEG);
+        let mut f = b"APIC".to_vec();
+        f.extend_from_slice(&(d.len() as u32).to_be_bytes());
+        f.extend_from_slice(&[0, 0]);
+        f.extend(d);
+        body.extend(f);
+    }
+    let n = body.len();
+    let mut tag = b"ID3\x03\x00\x00".to_vec();
+    tag.extend_from_slice(&[
+        (n >> 21) as u8 & 0x7f,
+        (n >> 14) as u8 & 0x7f,
+        (n >> 7) as u8 & 0x7f,
+        n as u8 & 0x7f,
+    ]);
+    tag.extend(body);
+    let ptr = b.len() as u64;
+    b.extend(tag);
+    b[20..28].copy_from_slice(&ptr.to_le_bytes());
+    let total = b.len() as u64;
+    b[12..20].copy_from_slice(&total.to_le_bytes());
+    let p = dir.join("tagged.dsf");
+    std::fs::write(&p, b).unwrap();
+    p
+}
+
+#[test]
+fn alac_carries_title_artist_album() {
+    use dsd_toolbox_core::engine::tags::read_dsf_tags;
+    let dir = tempfile::tempdir().unwrap();
+    let src = tagged_dsf(dir.path());
+    let t = read_dsf_tags(&src);
+    assert_eq!(t.title.as_deref(), Some("Test Title"));
+    assert_eq!(t.artist.as_deref(), Some("Test Artist"));
+    assert_eq!(t.album.as_deref(), Some("Test Album"));
+    let (core, _rx) = Core::new();
+    let out = dir.path().join("o");
+    let id = core.submit(JobSpec::Convert(ConvertSpec {
+        input: src,
+        out_dir: out,
+        rate_hz: 88_200,
+        format: PcmFormat::Alac,
+        bits: 16,
+    }));
+    assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+    let b = std::fs::read(&core.results()[0].output).unwrap();
+    let has = |needle: &[u8]| b.windows(needle.len()).any(|w| w == needle);
+    assert!(has(b"\xA9nam") && has(b"Test Title") && has(b"\xA9ART") && has(b"Test Artist") && has(b"\xA9alb") && has(b"Test Album"));
+    // and the file still decodes
+    let (c, _, d) = decode_f64(Path::new(&core.results()[0].output));
+    assert_eq!(c, 2);
+    assert!(!d.is_empty());
+}
+
+#[test]
+fn analyse_a_dsd_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, rx) = Core::new();
+    let id = core.submit(JobSpec::Analyse(AnalyseSpec {
+        input: testdata("test-stereo-dsd64-1khz.dsf"),
+        out_dir: dir.path().into(),
+        spectrum: true,
+    }));
+    let j = core.wait(id, T).unwrap();
+    assert_eq!(j.state, JobState::Done, "{}", j.message);
+    let r = &core.results()[0];
+    assert_eq!(r.kind, JobKind::Analyse);
+    let v = r.data.as_ref().expect("result carries the analysis");
+    for k in ["file", "sha256", "levels", "level_overall", "bands", "spectrum", "name"] {
+        assert!(v.get(k).is_some(), "missing key {k}: {v}");
+    }
+    assert_eq!(v["file"]["channels"], 2);
+    assert_eq!(v["file"]["format"], "DSF");
+    assert_eq!(v["file"]["rate"], 2_822_400);
+    // a 1 kHz tone at about -6 dBFS peak, as the file was made
+    let peak = v["level_overall"]["peak_dbfs"].as_f64().unwrap();
+    assert!((peak + 6.0).abs() < 0.2, "peak {peak}");
+    assert!(v["levels"].as_array().unwrap().len() == 2);
+    // the JSON file is written and equals the object
+    let text = std::fs::read_to_string(&r.output).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), *v);
+    assert!(r.output.ends_with("test-stereo-dsd64-1khz.dsf.analysis.json"));
+    let evs: Vec<Event> = rx.try_iter().collect();
+    assert!(evs.iter().any(|e| matches!(e, Event::Result(r) if r.data.is_some())));
+    // without the spectrum the key is absent
+    let id = core.submit(JobSpec::Analyse(AnalyseSpec {
+        input: testdata("test-stereo-dsd64-1khz.dsf"),
+        out_dir: dir.path().into(),
+        spectrum: false,
+    }));
+    assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+    assert!(core.results()[1].data.as_ref().unwrap().get("spectrum").is_none());
+}
+
+#[test]
+fn analyse_refuses_a_non_dsd_file_with_a_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("x.dsf");
+    std::fs::write(&bad, b"not a dsf file at all").unwrap();
+    let (core, _rx) = Core::new();
+    let id = core.submit(JobSpec::Analyse(AnalyseSpec {
+        input: bad,
+        out_dir: dir.path().into(),
+        spectrum: false,
+    }));
+    let j = core.wait(id, T).unwrap();
+    assert_eq!(j.state, JobState::Failed);
+    assert!(!j.message.is_empty());
+}
+
+#[test]
+fn upsample_reads_aiff_and_alac_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    for fmt in [PcmFormat::Aiff, PcmFormat::Alac] {
+        let src = run_convert(fmt, 16, 88_200, dir.path());
+        let out = dir.path().join("up");
+        let (core, _rx) = Core::new();
+        let id = core.submit(JobSpec::Upsample(UpsampleSpec {
+            input: src.clone(),
+            out_dir: out.clone(),
+            mult: 128,
+            container: DsdContainer::Dsf,
+        }));
+        let j = core.wait(id, T).unwrap();
+        assert_eq!(j.state, JobState::Done, "{fmt:?}: {}", j.message);
+        let o = core.results().last().unwrap().output.clone();
+        assert!(
+            o.contains(&format!("{}-DSD128.dsf", src.file_stem().unwrap().to_string_lossy())),
+            "{o:?}"
+        );
+        assert_eq!(&std::fs::read(&o).unwrap()[..4], b"DSD ");
+        assert!(std::fs::read_dir(&out)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().contains("tmp")));
+    }
+}
+
+#[test]
+fn flac_carries_tags_and_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = tagged_dsf_with(dir.path(), true);
+    let (core, _rx) = Core::new();
+    let id = core.submit(JobSpec::Convert(ConvertSpec {
+        input: src,
+        out_dir: dir.path().join("o"),
+        rate_hz: 88_200,
+        format: PcmFormat::Flac,
+        bits: 24,
+    }));
+    assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+    let out = core.results().last().unwrap().output.clone();
+    let mut r = claxon::FlacReader::open(&out).unwrap();
+    assert_eq!(r.get_tag("TITLE").collect::<Vec<_>>(), ["Test Title"]);
+    assert_eq!(r.get_tag("ARTIST").collect::<Vec<_>>(), ["Test Artist"]);
+    assert_eq!(r.get_tag("ALBUM").collect::<Vec<_>>(), ["Test Album"]);
+    // the front-cover picture block is in the file with the image bytes
+    let pics: Vec<flac_codec::metadata::Picture> = flac_codec::metadata::blocks_of(&out).map(|p| p.unwrap()).collect();
+    assert_eq!(pics.len(), 1);
+    assert_eq!(pics[0].picture_type, flac_codec::metadata::PictureType::FrontCover);
+    assert_eq!(pics[0].media_type, "image/jpeg");
+    assert_eq!(pics[0].data, FAKE_JPEG);
+    // audio is still intact
+    assert!(r.samples().count() > 1000);
 }

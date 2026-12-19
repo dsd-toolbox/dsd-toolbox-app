@@ -1,8 +1,9 @@
 //! DSD to PCM with the `dsd2pcm` crate (DSF or DFF, DSD64, to 24-bit PCM), then, when the
 //! output is not 24-bit WAV, a second pass that requantizes (16-bit: TPDF dither) and writes
-//! FLAC (`flacenc`), AIFF or 16-bit WAV. The intermediate 24-bit WAV is a temporary file next to
+//! FLAC (`flac-codec`, streaming, with Vorbis comments and the cover), AIFF or 16-bit WAV. The intermediate 24-bit WAV is a temporary file next to
 //! the output, removed on every path.
 
+use super::tags::Tags;
 use super::{ensure_dir, stem, Ctx, EngineError, EngineOutput};
 use crate::model::{ConvertSpec, PcmFormat};
 use dsd2pcm::io::PcmRead;
@@ -35,9 +36,9 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     if spec.bits != 16 && spec.bits != 24 {
         return Err(EngineError::failed(format!("unsupported bit depth {} (use 16 or 24)", spec.bits)));
     }
-    if spec.format == PcmFormat::Flac && spec.rate_hz > 96_000 {
+    if spec.format == PcmFormat::Alac && spec.bits != 16 {
         return Err(EngineError::failed(
-            "FLAC output is limited to 88.2 kHz (the encoder stops at 96 kHz); use WAV or AIFF for higher rates",
+            "ALAC output is 16-bit only (the encoder has no 24-bit path); use FLAC, WAV or AIFF for 24-bit",
         ));
     }
     ensure_dir(&spec.out_dir)?;
@@ -79,11 +80,13 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         clipped
     );
     if !direct {
+        let tags = super::tags::read_dsf_tags(&spec.input);
         encode(
             &wav24,
             &out,
             spec.format,
             spec.bits,
+            &tags,
             ctx,
             &format!("Writing {}", spec.format.label()),
         )?;
@@ -95,9 +98,12 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     Ok(EngineOutput {
         outputs: vec![out],
         detail,
+        ..Default::default()
     })
 }
 
+// DEDUP: TPDF dither and requantizing also exist in dsd2pcm's `pysacd` filter and in dsd-signal / dsd-measure
+// (encodefile, wav writer); move to one shared PCM-output module.
 /// Deterministic TPDF dither and requantizer.
 pub struct Quantizer {
     bits: u32,
@@ -129,16 +135,17 @@ impl Quantizer {
 }
 
 /// Reads a 24-bit WAV and writes it quantized to `bits`, in `format`.
-pub fn encode(wav: &Path, out: &Path, format: PcmFormat, bits: u32, ctx: &Ctx, label: &str) -> Result<(), EngineError> {
+pub fn encode(wav: &Path, out: &Path, format: PcmFormat, bits: u32, tags: &Tags, ctx: &Ctx, label: &str) -> Result<(), EngineError> {
     let f = File::open(wav).map_err(EngineError::failed)?;
     let mut rd = WavReader::new(BufReader::with_capacity(1 << 20, f)).map_err(EngineError::failed)?;
     let info = rd.info();
     let part = out.with_extension(format!("{}.part", format.ext()));
     let res = (|| -> Result<(), EngineError> {
         match format {
-            PcmFormat::Flac => write_flac(&mut rd, &part, bits, ctx, label),
+            PcmFormat::Flac => write_flac(&mut rd, &part, bits, tags, ctx, label),
             PcmFormat::Aiff => write_aiff(&mut rd, &part, bits, ctx, label),
             PcmFormat::Wav => write_wav(&mut rd, &part, bits, ctx, label),
+            PcmFormat::Alac => write_alac(&mut rd, &part, tags, ctx, label),
         }?;
         std::fs::rename(&part, out).map_err(EngineError::failed)
     })();
@@ -178,89 +185,19 @@ fn next_block(
     Ok(got)
 }
 
-fn write_flac(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, ctx: &Ctx, label: &str) -> Result<(), EngineError> {
-    use flacenc::bitsink::ByteSink;
-    use flacenc::component::BitRepr;
-    use flacenc::error::{SourceError, SourceErrorReason, Verify};
-    use flacenc::source::{Fill, Source};
-
-    struct Src<'a> {
-        rd: &'a mut WavReader<BufReader<File>>,
-        q: Quantizer,
-        bits: usize,
-        ch: usize,
-        rate: usize,
-        total: u64,
-        done: u64,
-        bufs: Vec<Vec<f64>>,
-        inter: Vec<i32>,
-        ctx: &'a Ctx,
-        label: &'a str,
-        stop: Option<EngineError>,
-    }
-    impl Source for Src<'_> {
-        fn channels(&self) -> usize {
-            self.ch
-        }
-        fn bits_per_sample(&self) -> usize {
-            self.bits
-        }
-        fn sample_rate(&self) -> usize {
-            self.rate
-        }
-        fn len_hint(&self) -> Option<usize> {
-            Some(self.total as usize)
-        }
-        fn read_samples<F: Fill>(&mut self, block_size: usize, dest: &mut F) -> Result<usize, SourceError> {
-            let pct = 80.0 + self.done as f64 / self.total.max(1) as f64 * 20.0;
-            if !self.ctx.progress(pct, self.label) {
-                self.stop = Some(EngineError::Cancelled);
-                return Err(SourceError::by_reason(SourceErrorReason::IO(None)));
-            }
-            match next_block(self.rd, &mut self.q, block_size, &mut self.bufs, &mut self.inter) {
-                Ok(0) => Ok(0),
-                Ok(n) => {
-                    self.done += n as u64;
-                    dest.fill_interleaved(&self.inter)?;
-                    Ok(n)
-                }
-                Err(e) => {
-                    self.stop = Some(e);
-                    Err(SourceError::by_reason(SourceErrorReason::IO(None)))
-                }
-            }
-        }
-    }
-
+fn write_flac(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, tags: &Tags, ctx: &Ctx, label: &str) -> Result<(), EngineError> {
     let info = rd.info();
     let ch = usize::from(info.channels);
-    let mut src = Src {
-        rd,
-        q: Quantizer::new(bits),
-        bits: bits as usize,
-        ch,
-        rate: info.sample_rate as usize,
-        total: info.frames,
-        done: 0,
-        bufs: vec![Vec::new(); ch],
-        inter: Vec::new(),
-        ctx,
-        label,
-        stop: None,
-    };
-    let config = flacenc::config::Encoder::default()
-        .into_verified()
-        .map_err(|e| EngineError::failed(format!("flac config: {e:?}")))?;
-    let stream = flacenc::encode_with_fixed_block_size(&config, &mut src, BLOCK);
-    if let Some(e) = src.stop.take() {
-        return Err(e);
-    }
-    let stream = stream.map_err(|e| EngineError::failed(format!("FLAC encoding failed: {e}")))?;
-    let mut sink = ByteSink::new();
-    stream
-        .write(&mut sink)
-        .map_err(|e| EngineError::failed(format!("FLAC write failed: {e:?}")))?;
-    std::fs::write(part, sink.as_slice()).map_err(EngineError::failed)
+    let (mut q, mut bufs) = (Quantizer::new(bits), vec![Vec::new(); ch]);
+    let mut done = 0u64;
+    super::flac::encode(part, info.sample_rate, bits, info.channels as u8, info.frames, tags, |inter| {
+        if !ctx.progress(80.0 + done as f64 / info.frames.max(1) as f64 * 20.0, label) {
+            return Err(EngineError::Cancelled);
+        }
+        let n = next_block(rd, &mut q, BLOCK, &mut bufs, inter)?;
+        done += n as u64;
+        Ok(n)
+    })
 }
 
 fn write_wav(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, ctx: &Ctx, label: &str) -> Result<(), EngineError> {
@@ -291,6 +228,8 @@ fn write_wav(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, ctx: &
     w.into_inner().flush().map_err(EngineError::failed)
 }
 
+// DEDUP: AIFF is read by dsd_measure::aiff::read_aiff; the writer here belongs beside it in a shared audio-file
+// crate (also WAV via dsd2pcm::wav and FLAC/ALAC output, which dsd-measure's encodefile will need too).
 /// 80-bit IEEE extended, as AIFF stores the sample rate.
 fn extended(rate: u32) -> [u8; 10] {
     let e = 31 - rate.leading_zeros();
@@ -349,5 +288,53 @@ fn write_aiff(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, ctx: 
     if pad == 1 {
         w.write_all(&[0]).map_err(EngineError::failed)?;
     }
+    w.flush().map_err(EngineError::failed)
+}
+
+fn write_alac(rd: &mut WavReader<BufReader<File>>, part: &Path, tags: &Tags, ctx: &Ctx, label: &str) -> Result<(), EngineError> {
+    use alac_encoder::{AlacEncoder, FormatDescription, DEFAULT_FRAME_SIZE};
+    let info = rd.info();
+    let ch = usize::from(info.channels);
+    if ch > 8 {
+        return Err(EngineError::failed("ALAC supports up to 8 channels"));
+    }
+    let input = FormatDescription::pcm::<i16>(f64::from(info.sample_rate), u32::from(info.channels));
+    let output = FormatDescription::alac(f64::from(info.sample_rate), DEFAULT_FRAME_SIZE as u32, u32::from(info.channels));
+    let mut enc = AlacEncoder::new(&output);
+    let mut buf = vec![0u8; output.max_packet_size()];
+    let (mut q, mut bufs, mut inter, mut bytes) = (Quantizer::new(16), vec![Vec::new(); ch], Vec::new(), Vec::new());
+    let (mut data, mut sizes) = (Vec::new(), Vec::new());
+    let mut done = 0u64;
+    loop {
+        if !ctx.progress(80.0 + done as f64 / info.frames.max(1) as f64 * 20.0, label) {
+            return Err(EngineError::Cancelled);
+        }
+        let n = next_block(rd, &mut q, DEFAULT_FRAME_SIZE, &mut bufs, &mut inter)?;
+        if n == 0 {
+            break;
+        }
+        done += n as u64;
+        bytes.clear();
+        for &v in &inter {
+            bytes.extend_from_slice(&(v as i16).to_le_bytes());
+        }
+        let len = enc.encode(&input, &bytes, &mut buf);
+        data.extend_from_slice(&buf[..len]);
+        sizes.push(len as u32);
+    }
+    let cookie = enc.magic_cookie();
+    let m = super::m4a::M4a {
+        sample_rate: info.sample_rate,
+        channels: info.channels,
+        bits: 16,
+        packet_frames: DEFAULT_FRAME_SIZE as u32,
+        total_frames: done,
+        cookie: &cookie,
+        sizes: &sizes,
+        tags,
+    };
+    let mut w = BufWriter::new(File::create(part).map_err(EngineError::failed)?);
+    w.write_all(&m.header(data.len() as u64)).map_err(EngineError::failed)?;
+    w.write_all(&data).map_err(EngineError::failed)?;
     w.flush().map_err(EngineError::failed)
 }

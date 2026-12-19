@@ -13,7 +13,7 @@ rm -rf \$b; mkdir -p \$b/tui/DEBIAN \$b/gui/DEBIAN
 install -Dm755 stage/bin/dsd-toolbox-tui \$b/tui/usr/bin/dsd-toolbox-tui
 install -Dm755 stage/bin/dsd-toolbox-tauri \$b/gui/usr/bin/dsd-toolbox-tauri
 install -Dm644 data/org.dsdtoolbox.DsdToolbox.desktop \$b/gui/usr/share/applications/org.dsdtoolbox.DsdToolbox.desktop
-install -Dm644 data/org.dsdtoolbox.DsdToolbox.png \$b/gui/usr/share/icons/hicolor/256x256/apps/org.dsdtoolbox.DsdToolbox.png
+mkdir -p \$b/gui/usr/share/icons; cp -r data/icons/hicolor \$b/gui/usr/share/icons/
 install -Dm644 data/org.dsdtoolbox.DsdToolbox.metainfo.xml \$b/gui/usr/share/metainfo/org.dsdtoolbox.DsdToolbox.metainfo.xml
 desktop-file-validate \$b/gui/usr/share/applications/org.dsdtoolbox.DsdToolbox.desktop
 mkdir -p \$b/tui/usr/share/doc/dsd-toolbox-tui \$b/gui/usr/share/doc/dsd-toolbox
@@ -29,7 +29,6 @@ Priority: optional
 Homepage: https://github.com/dsd-toolbox/dsd-toolbox-app
 Description: Terminal version of DSD Toolbox
  Measure, convert and upsample DSD audio, extract SACD and PS3 images.
- Statically linked.
 C
 cat > \$b/gui/DEBIAN/control <<C
 Package: dsd-toolbox

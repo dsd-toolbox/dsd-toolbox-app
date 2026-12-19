@@ -1,0 +1,13 @@
+[package]
+name = "dsd-measure"
+description = "DSD and PCM converter measurement library and CLI"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.80"
+
+[dependencies]
+dsd-signal = { path = "../dsd-signal" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+

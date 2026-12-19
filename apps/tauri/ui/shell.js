@@ -22,8 +22,9 @@ function previewCore() {
     cancel: async id => { if (jobs[id]) { jobs[id].state = 'cancelled'; emit('job', { ...jobs[id] }); } },
     cancelAll: async () => {}, removeJob: async id => { delete jobs[id]; emit('removed', id); }, retry: async () => null,
     probeIso: async () => ({ title: 'Example Quartet: Test Album', areas: [{ area: 'stereo', channels: 2, tracks: [{ number: 1, title: 'One', seconds: 200 }, { number: 2, title: 'Two', seconds: 180 }] }] }),
-    ps3Status: async () => ({ reachable: false, message: 'preview', tool: { installed: false, problem: 'Copying from a PS3 is coming in a later beta' } }),
-    measureStatus: async () => ({ tool: { installed: false, problem: 'Measure is coming in a later beta' }, converters: [] }),
+    ps3Status: async () => ({ reachable: false, message: 'preview', tool: { installed: true, problem: '' } }),
+    probePs3: async () => ({ title: 'Example Quartet: Test Album', areas: [{ area: 'stereo', channels: 2, tracks: [{ number: 1, title: 'One', seconds: 200 }] }] }),
+    measureStatus: async () => ({ tool: { installed: false, problem: '' }, converters: [] }),
     onJob: f => L.job.push(f), onResult: f => L.result.push(f), onRemoved: f => L.removed.push(f),
   };
 }
@@ -67,6 +68,7 @@ function previewCore() {
     retry: id => invoke('retry', { id }),
     probeIso: path => invoke('probe_iso', { path }),
     ps3Status: (host, port) => invoke('ps3_status', { host, port }),
+    probePs3: (host, port) => invoke('probe_ps3', { host, port }),
     measureStatus: () => invoke('measure_status'),
     onJob: cb => T.event.listen('job', e => cb(e.payload.data)),
     onResult: cb => T.event.listen('result', e => cb(e.payload.data)),

@@ -6,3 +6,6 @@ packaging/stage/
 *.flatpak
 apps/tui/shots/
 apps/tui/shots-demo/
+fuzz/target/
+fuzz/corpus/
+fuzz/artifacts/

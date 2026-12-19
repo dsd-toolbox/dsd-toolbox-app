@@ -74,6 +74,7 @@ pub enum JobKind {
     DiscIso,
     DiscPs3,
     Measure,
+    Analyse,
 }
 
 impl JobKind {
@@ -84,6 +85,7 @@ impl JobKind {
             JobKind::DiscIso => "Copy a disc (ISO)",
             JobKind::DiscPs3 => "Copy a disc (PS3)",
             JobKind::Measure => "Measure",
+            JobKind::Analyse => "Analyse a DSD file",
         }
     }
 }
@@ -96,6 +98,8 @@ pub enum PcmFormat {
     Wav,
     Flac,
     Aiff,
+    /// 16-bit only: the encoder crate has no 24-bit path.
+    Alac,
 }
 
 impl PcmFormat {
@@ -104,6 +108,7 @@ impl PcmFormat {
             PcmFormat::Wav => "wav",
             PcmFormat::Flac => "flac",
             PcmFormat::Aiff => "aiff",
+            PcmFormat::Alac => "m4a",
         }
     }
     pub fn label(self) -> &'static str {
@@ -111,6 +116,7 @@ impl PcmFormat {
             PcmFormat::Wav => "WAV",
             PcmFormat::Flac => "FLAC",
             PcmFormat::Aiff => "AIFF",
+            PcmFormat::Alac => "ALAC",
         }
     }
 }
@@ -120,7 +126,7 @@ fn bits24() -> u32 {
 }
 
 /// DSD to PCM. `dsd2pcm` produces 24-bit samples; 16-bit output is requantized with TPDF
-/// dither (a fixed seed, so the output is reproducible). FLAC is written with `flacenc`,
+/// dither (a fixed seed, so the output is reproducible). FLAC is written with `flac-codec`,
 /// WAV with `dsd2pcm`, AIFF by the core.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConvertSpec {
@@ -172,7 +178,7 @@ pub enum AreaChoice {
     Multichannel,
 }
 
-/// Extract tracks of an SACD ISO to DSF or DFF (scarletbook).
+/// Extract tracks of an SACD ISO to DSF or DFF (the `dsd-toolbox-sacd` crate).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IsoSpec {
     pub iso: PathBuf,
@@ -185,25 +191,9 @@ pub struct IsoSpec {
     pub tracks: Vec<u32>,
     #[serde(default)]
     pub container: DsdContainer,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Ps3Format {
-    #[default]
-    Dsf,
-    Flac,
-    Wav,
-}
-
-impl Ps3Format {
-    pub fn arg(self) -> &'static str {
-        match self {
-            Ps3Format::Dsf => "dsf",
-            Ps3Format::Flac => "flac",
-            Ps3Format::Wav => "wav",
-        }
-    }
+    /// Look the disc up on MusicBrainz and embed the front cover (needs the network; on by default).
+    #[serde(default = "yes")]
+    pub lookup: bool,
 }
 
 /// Copy a disc in a PS3 running SACD Ripper, over the network.
@@ -213,11 +203,18 @@ pub struct Ps3Spec {
     pub port: u16,
     pub out_dir: PathBuf,
     #[serde(default)]
-    pub format: Ps3Format,
+    pub container: DsdContainer,
     #[serde(default)]
     pub area: Option<AreaChoice>,
     #[serde(default)]
     pub tracks: Vec<u32>,
+    /// Look the disc up on MusicBrainz and embed the front cover (needs the network; on by default).
+    #[serde(default = "yes")]
+    pub lookup: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -238,6 +235,16 @@ pub struct MeasureSpec {
     pub out_dir: PathBuf,
 }
 
+/// Measure a DSD file (DSF or DFF): levels, dynamic range, bands, spectrum (`dsd-measure`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AnalyseSpec {
+    pub input: PathBuf,
+    /// Where `<name>.analysis.json` is written.
+    pub out_dir: PathBuf,
+    #[serde(default)]
+    pub spectrum: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum JobSpec {
@@ -246,6 +253,7 @@ pub enum JobSpec {
     DiscIso(IsoSpec),
     DiscPs3(Ps3Spec),
     Measure(MeasureSpec),
+    Analyse(AnalyseSpec),
 }
 
 impl JobSpec {
@@ -256,6 +264,7 @@ impl JobSpec {
             JobSpec::DiscIso(_) => JobKind::DiscIso,
             JobSpec::DiscPs3(_) => JobKind::DiscPs3,
             JobSpec::Measure(_) => JobKind::Measure,
+            JobSpec::Analyse(_) => JobKind::Analyse,
         }
     }
     /// What the job reads: a file, `host:port` or a converter name.
@@ -266,6 +275,7 @@ impl JobSpec {
             JobSpec::DiscIso(s) => s.iso.display().to_string(),
             JobSpec::DiscPs3(s) => format!("{}:{}", s.host, s.port),
             JobSpec::Measure(s) => s.converter.clone(),
+            JobSpec::Analyse(s) => s.input.display().to_string(),
         }
     }
     pub fn out_dir(&self) -> &std::path::Path {
@@ -275,6 +285,7 @@ impl JobSpec {
             JobSpec::DiscIso(s) => &s.out_dir,
             JobSpec::DiscPs3(s) => &s.out_dir,
             JobSpec::Measure(s) => &s.out_dir,
+            JobSpec::Analyse(s) => &s.out_dir,
         }
     }
     /// A short description of the settings, for lists.
@@ -283,8 +294,15 @@ impl JobSpec {
             JobSpec::Convert(s) => format!("{} {}-bit / {} kHz", s.format.label(), s.bits, s.rate_hz as f64 / 1000.0),
             JobSpec::Upsample(s) => format!("DSD{} {}", s.mult, s.container.ext().to_uppercase()),
             JobSpec::DiscIso(s) => s.container.ext().to_uppercase(),
-            JobSpec::DiscPs3(s) => s.format.arg().to_uppercase(),
+            JobSpec::DiscPs3(s) => s.container.ext().to_uppercase(),
             JobSpec::Measure(s) => format!("{:?}", s.profile),
+            JobSpec::Analyse(s) => {
+                if s.spectrum {
+                    "with spectrum".into()
+                } else {
+                    "levels".into()
+                }
+            }
         }
     }
 }
@@ -334,6 +352,9 @@ pub struct JobResult {
     pub outcome: Outcome,
     /// Engine notes: clipped samples, input and output rates, report text.
     pub detail: String,
+    /// The engine's structured result (Analyse: the `dsd-measure` results object).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 /// What a worker sends to the shell.

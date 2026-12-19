@@ -11,10 +11,19 @@ name = "dsd_toolbox_core"
 [dependencies]
 dsd2pcm = "0.2.1"
 dsd-upsample = "=0.2.0"
-scarletbook = "=1.3.4"
-flacenc = "0.5"
-serde = { version = "1", features = ["derive"] }
+dsd-toolbox-sacd = { path = "../sacd" }
+# dsd-measure is vendored (temporary until it is published): see vendor/VENDORED.md.
+dsd-measure = { path = "../../vendor/dsd-measure" }
+serde_json.workspace = true
+flac-codec = "1.3"
+dirs.workspace = true
+# alac-encoder: niche crate (about 18 k downloads, 3 dependants, last release 2022, one owner), but there is no
+# popular ALAC encoder or MP4 muxer to use instead. Risk recorded in DEPENDENCIES.md.
+alac-encoder = "0.3"
+symphonia = { version = "0.6", default-features = false, features = ["aiff", "alac", "isomp4", "aac", "mp3", "vorbis", "ogg", "wav", "pcm", "flac", "id3v2"] }
+serde.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
-claxon = "0.4"
+tempfile.workspace = true
+claxon = "0.4" # used by tests/engines.rs
+md5 = "0.8"

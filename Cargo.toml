@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "apps/tauri/src-tauri", "apps/tui"]
+members = ["crates/core", "crates/sacd", "apps/tauri/src-tauri", "apps/tui"]
+# Vendored snapshots are neither formatted nor linted here (see vendor/VENDORED.md).
+exclude = ["vendor/dsd-measure", "vendor/dsd-signal"]
 # apps/tui adds itself here when it has a Cargo.toml.
 
 [workspace.package]
@@ -8,6 +10,13 @@ version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+clap = { version = "4", features = ["derive"] }
+dirs = "7"
 
 [profile.release]
 opt-level = 3

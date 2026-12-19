@@ -1,0 +1,22 @@
+[package]
+name = "dsd-toolbox-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+dsd-toolbox-core = { path = "../crates/core" }
+symphonia = { version = "0.6", default-features = false, features = ["flac"] }
+tempfile = "3"
+
+[[bin]]
+name = "flac_roundtrip"
+path = "fuzz_targets/flac_roundtrip.rs"
+test = false
+doc = false
+
+[workspace]

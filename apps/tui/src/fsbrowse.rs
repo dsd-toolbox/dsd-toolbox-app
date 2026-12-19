@@ -61,8 +61,8 @@ pub fn list(dir: &Path, f: Filter) -> Vec<Entry> {
 
 pub fn expand(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix('~') {
-        if let Ok(h) = std::env::var("HOME") {
-            return PathBuf::from(format!("{}{}", h, rest));
+        if let Some(h) = dirs::home_dir() {
+            return PathBuf::from(format!("{}{}", h.display(), rest));
         }
     }
     PathBuf::from(p)

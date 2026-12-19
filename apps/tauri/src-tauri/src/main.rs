@@ -23,14 +23,16 @@ fn file_size(path: String) -> u64 {
 }
 
 #[tauri::command]
-fn open_folder(path: String) {
-    #[cfg(target_os = "linux")]
-    let prog = "xdg-open";
-    #[cfg(target_os = "windows")]
-    let prog = "explorer";
-    #[cfg(target_os = "macos")]
-    let prog = "open";
-    let _ = std::process::Command::new(prog).arg(path).spawn();
+fn open_folder(path: String) -> Result<(), String> {
+    // Reveal an entry inside the folder, so the file manager opens the folder itself (revealing the folder would
+    // open its parent). On Linux the opener plugin asks the file manager over D-Bus and falls back to the
+    // OpenURI portal, so this works inside Flatpak without xdg-open.
+    let dir = PathBuf::from(&path);
+    let target = std::fs::read_dir(&dir)
+        .ok()
+        .and_then(|mut d| d.find_map(|e| e.ok().map(|e| e.path())))
+        .unwrap_or(dir);
+    tauri_plugin_opener::reveal_item_in_dir(target).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -90,15 +92,38 @@ fn ps3_status(app: State<App>, host: String, port: u16) -> Ps3Status {
 }
 
 #[tauri::command]
+async fn probe_ps3(app: State<'_, App>, host: String, port: u16) -> Result<DiscInfo, String> {
+    let core = app.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.probe_ps3(&host, port))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn measure_status(app: State<App>) -> MeasureStatus {
     app.core.measure_status()
 }
 
+/// WebKitGTK's DMABUF renderer gives a blank or broken window on the proprietary NVIDIA driver (seen on Wayland and
+/// X11 alike). Tauri and wry do not guard against it, so turn the renderer off when an NVIDIA kernel module is
+/// loaded, before the web view starts. An explicit setting by the user wins.
+#[cfg(target_os = "linux")]
+fn nvidia_dmabuf_guard() {
+    let nvidia = std::path::Path::new("/proc/driver/nvidia").exists() || std::path::Path::new("/sys/module/nvidia").exists();
+    if nvidia && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: called first thing in main, before any other thread exists.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    nvidia_dmabuf_guard();
     let (core, rx) = Core::new();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(App { core })
         .invoke_handler(tauri::generate_handler![
             file_size,

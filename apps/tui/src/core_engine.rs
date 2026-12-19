@@ -10,7 +10,21 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 /// Probe ids live far above the core's job ids so they never collide.
 const PROBE_BASE: JobId = 1 << 60;
 
-pub const RATES: [u32; 3] = [88_200, 176_400, 352_800];
+/// Convert presets: (format, bits, rate in Hz).
+pub const CONVERT: [(c::PcmFormat, u32, u32); 12] = [
+    (c::PcmFormat::Wav, 24, 88_200),
+    (c::PcmFormat::Wav, 24, 176_400),
+    (c::PcmFormat::Wav, 24, 352_800),
+    (c::PcmFormat::Flac, 24, 88_200),
+    (c::PcmFormat::Flac, 24, 176_400),
+    (c::PcmFormat::Flac, 24, 352_800),
+    (c::PcmFormat::Aiff, 24, 88_200),
+    (c::PcmFormat::Aiff, 24, 176_400),
+    (c::PcmFormat::Wav, 16, 88_200),
+    (c::PcmFormat::Flac, 16, 88_200),
+    (c::PcmFormat::Aiff, 16, 88_200),
+    (c::PcmFormat::Alac, 16, 88_200),
+];
 pub const MULTS: [u32; 4] = [128, 256, 512, 1024];
 
 pub struct CoreEngine {
@@ -81,9 +95,9 @@ impl Engine for CoreEngine {
             Job::Convert { input, out_dir, preset } => c::JobSpec::Convert(c::ConvertSpec {
                 input: input.into(),
                 out_dir: out_dir.into(),
-                rate_hz: RATES[preset.min(RATES.len() - 1)],
-                format: Default::default(),
-                bits: 24,
+                rate_hz: CONVERT[preset.min(CONVERT.len() - 1)].2,
+                format: CONVERT[preset.min(CONVERT.len() - 1)].0,
+                bits: CONVERT[preset.min(CONVERT.len() - 1)].1,
             }),
             Job::Upsample { input, out_dir, preset } => {
                 let mult = MULTS[(preset % MULTS.len()).min(MULTS.len() - 1)];
@@ -114,13 +128,7 @@ impl Engine for CoreEngine {
                             } else if !st.tool.installed {
                                 Err(st.tool.problem)
                             } else {
-                                Ok(DiscInfo {
-                                    title: format!("PS3 at {}:{}", host, port),
-                                    area_names: vec![],
-                                    areas: String::new(),
-                                    tracks: vec![],
-                                    note: st.message,
-                                })
+                                core.probe_ps3(&host, port).map(map_disc)
                             }
                         }
                     };
@@ -144,19 +152,17 @@ impl Engine for CoreEngine {
                         out_dir: out_dir.into(),
                         area,
                         tracks: vec![],
+                        lookup: true,
                         container: if format == 1 { c::DsdContainer::Dff } else { c::DsdContainer::Dsf },
                     }),
                     DiscSource::Ps3 { host, port } => c::JobSpec::DiscPs3(c::Ps3Spec {
                         host,
                         port,
                         out_dir: out_dir.into(),
-                        format: match format {
-                            1 => c::Ps3Format::Flac,
-                            2 => c::Ps3Format::Wav,
-                            _ => c::Ps3Format::Dsf,
-                        },
+                        container: if format == 1 { c::DsdContainer::Dff } else { c::DsdContainer::Dsf },
                         area,
                         tracks: vec![],
+                        lookup: true,
                     }),
                 }
             }
@@ -216,7 +222,10 @@ impl Engine for CoreEngine {
     }
 
     fn convert_presets(&self) -> Vec<String> {
-        RATES.iter().map(|r| format!("WAV 24-bit / {} kHz", *r as f64 / 1000.0)).collect()
+        CONVERT
+            .iter()
+            .map(|(f, b, r)| format!("{} {}-bit / {} kHz", f.label(), b, *r as f64 / 1000.0))
+            .collect()
     }
     fn upsample_presets(&self) -> Vec<String> {
         let mut v: Vec<String> = MULTS.iter().map(|m| format!("DSD{} (DSF)", m)).collect();
@@ -224,11 +233,8 @@ impl Engine for CoreEngine {
         v
     }
     fn disc_formats(&self, ps3: bool) -> Vec<String> {
-        if ps3 {
-            vec!["DSF".into(), "FLAC".into(), "WAV".into()]
-        } else {
-            vec!["DSF".into(), "DFF".into()]
-        }
+        let _ = ps3;
+        vec!["DSF".into(), "DFF".into()]
     }
     fn profiles(&self) -> Vec<String> {
         vec!["Quick check".into(), "Full analysis".into()]
