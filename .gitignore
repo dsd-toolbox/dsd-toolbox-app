@@ -1,7 +1,8 @@
 target/
+out/
+packaging/dist/
+packaging/stage/
 .cargo-home/
 *.flatpak
-apps/tauri/flatpak/build/
-apps/tauri/flatpak/repo/
-apps/tauri/flatpak/.state/
-out/
+apps/tui/shots/
+apps/tui/shots-demo/
