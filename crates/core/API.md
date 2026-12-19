@@ -12,7 +12,7 @@ Shell-independent. No UI types; every type is `serde` (JSON). Work runs on worke
 - `default_output_dir()`: `~/Music/DSD Toolbox`.
 
 ## Job specs (`JobSpec`, tagged by `kind`)
-- `Convert(ConvertSpec{input, out_dir, rate_hz})`: DSF/DFF (DSD64) to 24-bit WAV, rate 88200/176400/352800 (dsd2pcm 0.2.1; it writes WAV only: no FLAC output, no other bit depth). Output `<out_dir>/<stem>-<rate>.wav`.
+- `Convert(ConvertSpec{input, out_dir, rate_hz, format, bits})`: DSF/DFF (DSD64) to PCM, rate 88200/176400/352800 (dsd2pcm 0.2.1). `format` `wav|flac|aiff` (default wav), `bits` 16|24 (default 24; 16-bit is TPDF-dithered with a fixed seed). FLAC (flacenc) is limited to 88.2 kHz by the encoder. Output `<out_dir>/<stem>-<rate>[-16bit].<ext>`.
 - `Upsample(UpsampleSpec{input, out_dir, mult, container})`: DSF/DFF/WAV/FLAC in, `mult` 64 (PCM input only), 128, 256, 512, 1024; container Dsf or Dff. Output `<stem>-DSD<mult>.<ext>`.
 - `DiscIso(IsoSpec{iso, out_dir, area, tracks, container})`: extract tracks (empty = all) to `<out_dir>/<album>/NN Title.dsf|dff` (scarletbook 1.3.4).
 - `DiscPs3(Ps3Spec)`, `Measure(MeasureSpec)`: accepted, then fail with "... coming in a later beta".

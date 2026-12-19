@@ -82,6 +82,8 @@ impl Engine for CoreEngine {
                 input: input.into(),
                 out_dir: out_dir.into(),
                 rate_hz: RATES[preset.min(RATES.len() - 1)],
+                format: Default::default(),
+                bits: 24,
             }),
             Job::Upsample { input, out_dir, preset } => {
                 let mult = MULTS[(preset % MULTS.len()).min(MULTS.len() - 1)];

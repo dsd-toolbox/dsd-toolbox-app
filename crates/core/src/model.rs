@@ -88,14 +88,51 @@ impl JobKind {
     }
 }
 
-/// DSD to PCM. The engine (`dsd2pcm`) writes 24-bit WAV only, so there is no bit-depth
-/// choice and no FLAC output (the crate reads FLAC but does not write it).
+/// PCM file formats the app writes itself (pure Rust).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PcmFormat {
+    #[default]
+    Wav,
+    Flac,
+    Aiff,
+}
+
+impl PcmFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            PcmFormat::Wav => "wav",
+            PcmFormat::Flac => "flac",
+            PcmFormat::Aiff => "aiff",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            PcmFormat::Wav => "WAV",
+            PcmFormat::Flac => "FLAC",
+            PcmFormat::Aiff => "AIFF",
+        }
+    }
+}
+
+fn bits24() -> u32 {
+    24
+}
+
+/// DSD to PCM. `dsd2pcm` produces 24-bit samples; 16-bit output is requantized with TPDF
+/// dither (a fixed seed, so the output is reproducible). FLAC is written with `flacenc`,
+/// WAV with `dsd2pcm`, AIFF by the core.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConvertSpec {
     pub input: PathBuf,
     pub out_dir: PathBuf,
     /// 88200, 176400 or 352800.
     pub rate_hz: u32,
+    #[serde(default)]
+    pub format: PcmFormat,
+    /// 16 or 24.
+    #[serde(default = "bits24")]
+    pub bits: u32,
 }
 
 /// DSD or PCM to a higher DSD rate.
@@ -243,7 +280,7 @@ impl JobSpec {
     /// A short description of the settings, for lists.
     pub fn preset_label(&self) -> String {
         match self {
-            JobSpec::Convert(s) => format!("WAV 24-bit / {} kHz", s.rate_hz as f64 / 1000.0),
+            JobSpec::Convert(s) => format!("{} {}-bit / {} kHz", s.format.label(), s.bits, s.rate_hz as f64 / 1000.0),
             JobSpec::Upsample(s) => format!("DSD{} {}", s.mult, s.container.ext().to_uppercase()),
             JobSpec::DiscIso(s) => s.container.ext().to_uppercase(),
             JobSpec::DiscPs3(s) => s.format.arg().to_uppercase(),

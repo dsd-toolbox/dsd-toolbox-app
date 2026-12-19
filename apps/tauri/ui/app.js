@@ -13,7 +13,13 @@ const ICONS = {
   Results: '<path d="M5 4h14v16H5zM9 9h6M9 13h6M9 17h3"/>',
 };
 const PAGES = ['Copy a disc', 'Convert', 'Upsample', 'Results', 'Measure'];
-const CONVERT_PRESETS = [['WAV 24-bit / 88.2 kHz', true, '', 88200], ['WAV 24-bit / 176.4 kHz', true, '', 176400], ['WAV 24-bit / 352.8 kHz', true, '', 352800]];
+const CONVERT_PRESETS = [];
+for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['aiff', 'AIFF']])
+  for (const [hz, khz] of [[88200, '88.2'], [176400, '176.4'], [352800, '352.8']])
+    for (const bits of [24, 16]) {
+      const ok = !(fmt === 'flac' && hz > 96000);
+      CONVERT_PRESETS.push([`${label} ${bits}-bit / ${khz} kHz`, ok, ok ? '' : 'FLAC output is limited to 88.2 kHz', { rate_hz: hz, format: fmt, bits }]);
+    }
 const UPSAMPLE_PRESETS = [['DSD64 (PCM input only)', true, '', 64], ['DSD128', true, '', 128], ['DSD256', true, '', 256]];
 const LATER = 'Coming in a later beta';
 
@@ -76,7 +82,7 @@ async function startQueue(q, kind) {
   for (const f of q.files) {
     if (f.jobId) continue;
     const spec = kind === 'Convert'
-      ? { kind: 'convert', input: f.path, out_dir: st.outDir, rate_hz: v }
+      ? { kind: 'convert', input: f.path, out_dir: st.outDir, ...v }
       : { kind: 'upsample', input: f.path, out_dir: st.outDir, mult: v, container: 'dsf' };
     f.jobId = await shell.submit(spec);
   }
@@ -99,7 +105,7 @@ function queueCard(q, kind, presets) {
   const rows = q.files.map((f, i) => `<li class="q" id="row${i}" title="${esc((jobOf(f) && jobOf(f).message) || '')}"><span class="name" title="${esc(f.path)}">${esc(f.name)}</span><span class="muted">${fmtSize(f.size)}</span><span class="muted">${esc(q.preset)}</span><progress max="100" value="${fpct(f)}" aria-label="Progress ${Math.round(fpct(f))}%"></progress><span class="state ${fstate(f)}">${stateText(f)}</span></li>`).join('');
   const has = s => q.files.some(f => f.jobId && fstate(f) === s);
   const fresh = q.files.some(f => !f.jobId);
-  const note = kind === 'Convert' ? 'Output is 24-bit WAV (FLAC output is coming in a later beta). Input must be DSD64.' : 'DSD input goes to DSD128 and up; DSD64 output needs a WAV or FLAC input.';
+  const note = kind === 'Convert' ? 'Output: WAV, FLAC (88.2 kHz only) or AIFF, 16 or 24 bit (16-bit is dithered). Input must be DSD64.' : 'DSD input goes to DSD128 and up; DSD64 output needs a WAV or FLAC input.';
   return `
   <div class="card row">
     <label class="f">Preset<select id="preset" aria-label="Preset">${presets.map(([n, en, tip]) => `<option ${en ? '' : 'disabled'} ${n === q.preset ? 'selected' : ''} ${tip ? `title="${esc(tip)}"` : ''}>${esc(n)}</option>`).join('')}</select></label>
