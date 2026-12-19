@@ -98,6 +98,17 @@ fn round_trip_short_and_odd_lengths() {
     }
 }
 
+/// The inputs the fuzz job found: a last block of 4 or 8 frames made flac-codec 1.3.3 write a broken stream.
+#[test]
+fn a_very_short_last_block_round_trips() {
+    let d = tmp();
+    let p = d.path().join("f.flac");
+    roundtrip(&p, 44_100, 16, 1, &[-1, -1, -1, 0, 0, 0, 8, 12_288]).unwrap();
+    roundtrip(&p, 96_000, 24, 2, &[0, 0, 0, 256, -256, 0, 0, 12_288 * 256]).unwrap();
+    let long: Vec<i32> = (0..4096 + 8).map(|i| if i == 4100 { 12_288 } else { (i % 3) - 1 }).collect();
+    roundtrip(&p, 88_200, 16, 1, &long).unwrap();
+}
+
 #[test]
 fn fuzz_property_smoke() {
     // the property the cargo-fuzz target checks, on seeded random inputs

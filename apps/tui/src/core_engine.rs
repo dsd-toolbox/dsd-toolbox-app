@@ -34,6 +34,8 @@ pub struct CoreEngine {
     probe_rx: Receiver<(JobId, Result<DiscInfo, String>)>,
     probes: HashSet<JobId>,
     next_probe: JobId,
+    /// False in the tests: a disc copy must not depend on MusicBrainz being up.
+    lookup: bool,
 }
 
 impl CoreEngine {
@@ -47,6 +49,16 @@ impl CoreEngine {
             probe_rx,
             probes: HashSet::new(),
             next_probe: PROBE_BASE,
+            lookup: true,
+        }
+    }
+
+    /// An engine that never asks MusicBrainz (tests).
+    #[cfg(test)]
+    pub fn without_lookup() -> Self {
+        CoreEngine {
+            lookup: false,
+            ..Self::new()
         }
     }
 }
@@ -119,13 +131,13 @@ impl Engine for CoreEngine {
                 self.next_probe += 1;
                 let id = self.next_probe;
                 self.probes.insert(id);
-                let (tx, core) = (self.probe_tx.clone(), self.core.clone());
+                let (tx, core, lookup) = (self.probe_tx.clone(), self.core.clone(), self.lookup);
                 std::thread::spawn(move || {
                     let r = match src {
                         DiscSource::Iso(p) => {
                             let path = std::path::Path::new(&p);
                             let r = core.probe_iso(path).map(map_disc);
-                            if r.is_ok() {
+                            if r.is_ok() && lookup {
                                 // names and cover art are looked up while the user looks at the tracks;
                                 // the copy uses the result instead of asking again
                                 core.lookup_iso(path);
@@ -140,7 +152,7 @@ impl Engine for CoreEngine {
                                 Err(st.tool.problem)
                             } else {
                                 let r = core.probe_ps3(&host, port).map(map_disc);
-                                if r.is_ok() {
+                                if r.is_ok() && lookup {
                                     core.lookup_ps3(&host, port);
                                 }
                                 r
@@ -157,6 +169,7 @@ impl Engine for CoreEngine {
                 format,
                 area,
             } => {
+                let lookup = self.lookup;
                 let area = match area {
                     1 => Some(c::AreaChoice::Multichannel),
                     _ => Some(c::AreaChoice::Stereo),
@@ -168,7 +181,7 @@ impl Engine for CoreEngine {
                         out_dir: out_dir.into(),
                         area,
                         tracks: vec![],
-                        lookup: true,
+                        lookup,
                         container: if format == 1 { c::DsdContainer::Dff } else { c::DsdContainer::Dsf },
                     }),
                     DiscSource::Ps3 { host, port } => c::JobSpec::DiscPs3(c::Ps3Spec {
@@ -179,7 +192,7 @@ impl Engine for CoreEngine {
                         container: if format == 1 { c::DsdContainer::Dff } else { c::DsdContainer::Dsf },
                         area,
                         tracks: vec![],
-                        lookup: true,
+                        lookup,
                     }),
                 }
             }

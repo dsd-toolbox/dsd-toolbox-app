@@ -323,7 +323,7 @@ mod tests {
     }
 
     fn real_app(files: &[String], out: &std::path::Path) -> App {
-        let mut app = crate::build_app(Box::new(crate::core_engine::CoreEngine::new()), files, false);
+        let mut app = crate::build_app(Box::new(crate::core_engine::CoreEngine::without_lookup()), files, false);
         app.model.out_dir = out.display().to_string();
         app
     }
