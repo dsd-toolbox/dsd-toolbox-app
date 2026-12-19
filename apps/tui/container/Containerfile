@@ -1,0 +1,2 @@
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install rust cargo gcc python3 && dnf clean all

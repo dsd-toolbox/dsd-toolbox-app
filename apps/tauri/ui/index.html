@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>DSD Toolbox</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+  <nav class="sidebar" aria-label="Main navigation">
+    <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><g fill="#fff"><rect x="6" y="13" width="3" height="6" rx="1.5"/><rect x="11" y="9" width="3" height="14" rx="1.5"/><rect x="16" y="6" width="3" height="20" rx="1.5"/><rect x="21" y="10" width="3" height="12" rx="1.5"/></g></svg><span>DSD Toolbox</span></div>
+    <ul id="nav"></ul>
+    <div class="side-foot">v0.1.0-beta.1</div>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<dialog id="about" aria-labelledby="about-t">
+  <h2 id="about-t">DSD Toolbox</h2>
+  <p>Beta 0.1.0-beta.1. GPL-3.0-or-later.<br>Convert, upsample and copy from an ISO are real; PS3 and Measure come in a later beta.</p>
+  <form method="dialog"><button class="btn primary">Close</button></form>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="shell.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

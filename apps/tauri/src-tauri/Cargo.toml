@@ -1,0 +1,17 @@
+[package]
+name = "dsd-toolbox-tauri"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "DSD Toolbox app prototype (Tauri track)"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dsd-toolbox-core = { path = "../../../crates/core" }

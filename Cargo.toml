@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "apps/tauri/src-tauri", "apps/tui"]
+# apps/tui adds itself here when it has a Cargo.toml.
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.release.package.dsd-toolbox-tauri]
+opt-level = "s"
+
+[profile.dev.package.scarletbook]
+opt-level = 2
+[profile.dev.package.dsd2pcm]
+opt-level = 3
+[profile.dev.package.dsd-upsample]
+opt-level = 3

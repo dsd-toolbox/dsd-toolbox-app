@@ -1,0 +1,385 @@
+//! `Core`: the job list, the queue and the results, with real engines on worker threads.
+//! No UI types. A shell calls [`Core::submit`] and friends, and reads [`Event`]s from the
+//! receiver that [`Core::new`] returns (or polls [`Core::jobs`]).
+
+use crate::engine::ps3::{self, NotYet, Ps3Backend};
+use crate::engine::{self, Ctx, EngineError, EngineOutput};
+use crate::model::*;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+struct Rec {
+    job: Job,
+    cancel: Arc<AtomicBool>,
+    started: Option<Instant>,
+}
+
+struct State {
+    next_id: JobId,
+    jobs: Vec<Rec>,
+    results: Vec<JobResult>,
+}
+
+struct Inner {
+    st: Mutex<State>,
+    tx: Sender<Event>,
+    ps3: Arc<dyn Ps3Backend>,
+    max_parallel: AtomicUsize,
+}
+
+/// Cheap to clone; every clone is the same core.
+#[derive(Clone)]
+pub struct Core {
+    inner: Arc<Inner>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `~/Music/DSD Toolbox` (or the user profile on Windows).
+pub fn default_output_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join("Music").join("DSD Toolbox")
+}
+
+impl Core {
+    /// A core with the beta's backends: scarletbook for ISO files, no PS3 copy yet.
+    pub fn new() -> (Core, Receiver<Event>) {
+        Core::with_ps3_backend(Arc::new(NotYet))
+    }
+
+    /// A core with another PS3 backend (the future Rust client, or a test double).
+    pub fn with_ps3_backend(ps3: Arc<dyn Ps3Backend>) -> (Core, Receiver<Event>) {
+        let (tx, rx) = channel();
+        let inner = Inner {
+            st: Mutex::new(State {
+                next_id: 1,
+                jobs: Vec::new(),
+                results: Vec::new(),
+            }),
+            tx,
+            ps3,
+            max_parallel: AtomicUsize::new(1),
+        };
+        (Core { inner: Arc::new(inner) }, rx)
+    }
+
+    /// How many jobs run at once (default 1: each engine already uses every core).
+    pub fn set_max_parallel(&self, n: usize) {
+        self.inner.max_parallel.store(n.max(1), Ordering::Relaxed);
+        self.dispatch();
+    }
+
+    fn emit(&self, e: Event) {
+        let _ = self.inner.tx.send(e);
+    }
+
+    /// Adds a job to the queue and starts it when a slot is free.
+    pub fn submit(&self, spec: JobSpec) -> JobId {
+        let name = match &spec {
+            JobSpec::Convert(s) => file_name(&s.input),
+            JobSpec::Upsample(s) => file_name(&s.input),
+            JobSpec::DiscIso(s) => file_name(&s.iso),
+            JobSpec::DiscPs3(s) => format!("{}:{}", s.host, s.port),
+            JobSpec::Measure(s) => s.converter.clone(),
+        };
+        let job_ev;
+        let id;
+        {
+            let mut st = lock(&self.inner.st);
+            id = st.next_id;
+            st.next_id += 1;
+            let job = Job {
+                id,
+                kind: spec.kind(),
+                name,
+                input: spec.input_label(),
+                preset: spec.preset_label(),
+                spec,
+                state: JobState::Queued,
+                pct: 0.0,
+                message: String::new(),
+                elapsed_ms: 0,
+            };
+            job_ev = job.clone();
+            st.jobs.push(Rec {
+                job,
+                cancel: Arc::new(AtomicBool::new(false)),
+                started: None,
+            });
+        }
+        self.emit(Event::Job(job_ev));
+        self.dispatch();
+        id
+    }
+
+    fn dispatch(&self) {
+        loop {
+            let start = {
+                let mut st = lock(&self.inner.st);
+                let running = st.jobs.iter().filter(|r| r.job.state == JobState::Running).count();
+                if running >= self.inner.max_parallel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let Some(r) = st.jobs.iter_mut().find(|r| r.job.state == JobState::Queued) else {
+                    return;
+                };
+                r.job.state = JobState::Running;
+                r.started = Some(Instant::now());
+                (r.job.clone(), r.cancel.clone())
+            };
+            self.emit(Event::Job(start.0.clone()));
+            let core = self.clone();
+            let (job, cancel) = start;
+            std::thread::Builder::new()
+                .name(format!("job-{}", job.id))
+                .stack_size(8 << 20)
+                .spawn(move || core.work(job, cancel))
+                .expect("spawn worker");
+        }
+    }
+
+    fn work(&self, job: Job, cancel: Arc<AtomicBool>) {
+        let id = job.id;
+        let core = self.clone();
+        let ctx = Ctx::new(cancel, move |pct, msg| core.progress(id, pct, msg));
+        let spec = job.spec.clone();
+        let ps3 = self.inner.ps3.clone();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_engine(&spec, &ctx, ps3.as_ref())));
+        let r = match r {
+            Ok(r) => r,
+            Err(_) => Err(EngineError::Failed("internal error (engine panicked)".into())),
+        };
+        self.finish(id, r);
+        self.dispatch();
+    }
+
+    fn progress(&self, id: JobId, pct: f64, msg: &str) {
+        let ev = {
+            let mut st = lock(&self.inner.st);
+            let Some(r) = st.jobs.iter_mut().find(|r| r.job.id == id) else {
+                return;
+            };
+            if r.job.state != JobState::Running {
+                return;
+            }
+            if pct > 0.0 || r.job.pct == 0.0 {
+                r.job.pct = pct;
+            }
+            if !msg.is_empty() {
+                r.job.message = msg.to_string();
+            }
+            r.job.elapsed_ms = r.started.map_or(0, |s| s.elapsed().as_millis() as u64);
+            r.job.clone()
+        };
+        self.emit(Event::Job(ev));
+    }
+
+    fn finish(&self, id: JobId, r: Result<EngineOutput, EngineError>) {
+        let (job_ev, result) = {
+            let mut st = lock(&self.inner.st);
+            let Some(rec) = st.jobs.iter_mut().find(|r| r.job.id == id) else {
+                return;
+            };
+            let dur = rec.started.map_or(0, |s| s.elapsed().as_millis() as u64);
+            let (state, outcome, out) = match r {
+                Ok(o) => (JobState::Done, Outcome::Done, o),
+                Err(EngineError::Cancelled) => (JobState::Cancelled, Outcome::Cancelled, EngineOutput::default()),
+                Err(EngineError::Failed(m)) => (
+                    JobState::Failed,
+                    Outcome::Failed(m.clone()),
+                    EngineOutput {
+                        detail: m,
+                        ..Default::default()
+                    },
+                ),
+            };
+            rec.job.state = state;
+            rec.job.elapsed_ms = dur;
+            if state == JobState::Done {
+                rec.job.pct = 100.0;
+            }
+            if let Outcome::Failed(m) = &outcome {
+                rec.job.message = m.clone();
+            }
+            let outputs: Vec<String> = out.outputs.iter().map(|p| p.display().to_string()).collect();
+            let result = JobResult {
+                id,
+                kind: rec.job.kind,
+                name: rec.job.name.clone(),
+                input: rec.job.input.clone(),
+                preset: rec.job.preset.clone(),
+                output: if outputs.len() == 1 {
+                    outputs[0].clone()
+                } else {
+                    rec.job.spec.out_dir().display().to_string()
+                },
+                outputs,
+                out_dir: out_dir_of(&rec.job.spec, &out.outputs),
+                duration_ms: dur,
+                outcome,
+                detail: out.detail,
+            };
+            let ev = rec.job.clone();
+            st.results.push(result.clone());
+            (ev, result)
+        };
+        self.emit(Event::Job(job_ev));
+        self.emit(Event::Result(result));
+    }
+
+    /// Cancels a queued or running job. A running engine stops within a fraction of a
+    /// second (at its next progress call) and removes its partial output.
+    pub fn cancel(&self, id: JobId) {
+        let queued = {
+            let st = lock(&self.inner.st);
+            match st.jobs.iter().find(|r| r.job.id == id) {
+                Some(r) if r.job.state == JobState::Queued => true,
+                Some(r) if r.job.state == JobState::Running => {
+                    r.cancel.store(true, Ordering::Relaxed);
+                    false
+                }
+                _ => false,
+            }
+        };
+        if queued {
+            {
+                let mut st = lock(&self.inner.st);
+                if let Some(r) = st.jobs.iter_mut().find(|r| r.job.id == id) {
+                    r.started = Some(Instant::now());
+                }
+            }
+            self.finish(id, Err(EngineError::Cancelled));
+        }
+    }
+
+    /// Cancels every job that is not finished.
+    pub fn cancel_all(&self) {
+        let ids: Vec<JobId> = lock(&self.inner.st)
+            .jobs
+            .iter()
+            .filter(|r| !r.job.state.is_finished())
+            .map(|r| r.job.id)
+            .collect();
+        for id in ids {
+            self.cancel(id);
+        }
+    }
+
+    /// Removes a finished job from the job list (its result stays in Results).
+    pub fn remove(&self, id: JobId) {
+        let removed = {
+            let mut st = lock(&self.inner.st);
+            let n = st.jobs.len();
+            st.jobs.retain(|r| !(r.job.id == id && r.job.state.is_finished()));
+            st.jobs.len() != n
+        };
+        if removed {
+            self.emit(Event::Removed(id));
+        }
+    }
+
+    /// Runs a failed or cancelled job again (as a new job); the old one is removed.
+    pub fn retry(&self, id: JobId) -> Option<JobId> {
+        let spec = {
+            let st = lock(&self.inner.st);
+            let r = st.jobs.iter().find(|r| r.job.id == id)?;
+            matches!(r.job.state, JobState::Failed | JobState::Cancelled).then(|| r.job.spec.clone())?
+        };
+        self.remove(id);
+        Some(self.submit(spec))
+    }
+
+    pub fn jobs(&self) -> Vec<Job> {
+        lock(&self.inner.st).jobs.iter().map(|r| r.job.clone()).collect()
+    }
+
+    pub fn job(&self, id: JobId) -> Option<Job> {
+        lock(&self.inner.st).jobs.iter().find(|r| r.job.id == id).map(|r| r.job.clone())
+    }
+
+    pub fn results(&self) -> Vec<JobResult> {
+        lock(&self.inner.st).results.clone()
+    }
+
+    pub fn clear_results(&self) {
+        lock(&self.inner.st).results.clear();
+    }
+
+    /// Blocks until the job has finished, or the timeout passes. For tests and scripts.
+    pub fn wait(&self, id: JobId, timeout: Duration) -> Option<Job> {
+        let t0 = Instant::now();
+        loop {
+            let j = self.job(id)?;
+            if j.state.is_finished() {
+                return Some(j);
+            }
+            if t0.elapsed() > timeout {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // ---- information for the pages
+
+    /// Areas and tracks of an SACD ISO.
+    pub fn probe_iso(&self, path: &Path) -> Result<DiscInfo, String> {
+        engine::iso::probe(path).map_err(|e| e.to_string())
+    }
+
+    /// Whether the PS3 backend is usable and whether `host:port` answers.
+    pub fn ps3_status(&self, host: &str, port: u16) -> Ps3Status {
+        let tool = self.inner.ps3.status();
+        match ps3::check_reachable(host, port) {
+            Ok(()) => Ps3Status {
+                reachable: true,
+                message: format!("{host}:{port} answers"),
+                tool,
+            },
+            Err(m) => Ps3Status {
+                reachable: false,
+                message: m,
+                tool,
+            },
+        }
+    }
+
+    pub fn ps3_tool(&self) -> ToolStatus {
+        self.inner.ps3.status()
+    }
+
+    pub fn measure_status(&self) -> MeasureStatus {
+        engine::measure::status()
+    }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
+fn out_dir_of(spec: &JobSpec, outputs: &[PathBuf]) -> String {
+    match outputs.first().and_then(|p| p.parent()) {
+        Some(d) if matches!(spec, JobSpec::Convert(_) | JobSpec::Upsample(_)) => d.display().to_string(),
+        _ => spec.out_dir().display().to_string(),
+    }
+}
+
+fn run_engine(spec: &JobSpec, ctx: &Ctx, ps3: &dyn Ps3Backend) -> Result<EngineOutput, EngineError> {
+    match spec {
+        JobSpec::Convert(s) => engine::convert::run(s, ctx),
+        JobSpec::Upsample(s) => engine::upsample::run(s, ctx),
+        JobSpec::DiscIso(s) => engine::iso::run(s, ctx),
+        JobSpec::DiscPs3(s) => ps3.copy(s, ctx),
+        JobSpec::Measure(s) => engine::measure::run(s, ctx),
+    }
+}
