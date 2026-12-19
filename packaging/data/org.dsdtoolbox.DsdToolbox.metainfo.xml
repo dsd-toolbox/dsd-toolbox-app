@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.dsdtoolbox.DsdToolbox</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>DSD Toolbox</name>
+  <summary>Measure, convert and upsample DSD audio, extract SACD and PS3 images</summary>
+  <description>
+    <p>DSD Toolbox is one application for working with DSD audio: measure files, convert between formats, upsample, and extract SACD and PS3 disc images. A terminal version is installed alongside the graphical one.</p>
+  </description>
+  <launchable type="desktop-id">org.dsdtoolbox.DsdToolbox.desktop</launchable>
+  <url type="homepage">https://github.com/dsd-toolbox/dsd-toolbox-app</url>
+  <url type="bugtracker">https://github.com/dsd-toolbox/dsd-toolbox-app/issues</url>
+  <provides><binary>dsd-toolbox-tauri</binary><binary>dsd-toolbox-tui</binary></provides>
+  <content_rating type="oars-1.1"/>
+  <developer id="org.dsdtoolbox"><name>DSD Toolbox</name></developer>
+  <categories><category>AudioVideo</category><category>Audio</category></categories>
+  <releases>
+    <release version="0.1.0-beta.1" date="2026-12-19"/>
+  </releases>
+</component>
