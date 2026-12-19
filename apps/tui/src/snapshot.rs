@@ -365,7 +365,7 @@ mod tests {
     #[test]
     fn real_iso_probe_and_copy() {
         let out = tmpdir("iso");
-        let iso = format!("{}/../../crates/core/tests/full-text.iso", env!("CARGO_MANIFEST_DIR"));
+        let iso = format!("{}/../../testdata/full-text.iso", env!("CARGO_MANIFEST_DIR"));
         let mut app = real_app(&[], &out);
         k(&mut app, "i/");
         k(&mut app, "\x15");

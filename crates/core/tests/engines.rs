@@ -100,7 +100,7 @@ fn bad_input_fails_with_a_message() {
 
 #[test]
 fn iso_probe_and_extract() {
-    let iso = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/full-text.iso");
+    let iso = testdata("full-text.iso");
     let (core, _rx) = Core::new();
     let info = core.probe_iso(&iso).unwrap();
     assert_eq!(info.title, "Album title");
