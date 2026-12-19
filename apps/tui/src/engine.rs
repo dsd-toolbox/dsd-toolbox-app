@@ -22,8 +22,13 @@ pub struct TrackInfo {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiscInfo {
     pub title: String,
+    /// Names of the areas on the disc ("Stereo", "Multichannel"); empty for a PS3 whose disc cannot be listed.
+    pub area_names: Vec<String>,
+    /// One line about the areas for the Disc box.
     pub areas: String,
     pub tracks: Vec<TrackInfo>,
+    /// Extra line for the Disc box (for example what a PS3 reported).
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,8 +44,8 @@ pub enum Job {
     Convert { input: String, out_dir: String, preset: usize },
     Upsample { input: String, out_dir: String, preset: usize },
     DiscProbe(DiscSource),
-    DiscCopy { source: DiscSource, out_dir: String, format: usize },
-    Measure { input: String, profile: usize },
+    DiscCopy { source: DiscSource, out_dir: String, format: usize, area: usize },
+    Measure { converter: usize, profile: usize },
 }
 
 #[derive(Clone, Debug)]
@@ -66,10 +71,12 @@ pub trait Engine {
     fn poll(&mut self, dt_ms: u64) -> Vec<Ev>;
     fn convert_presets(&self) -> Vec<String>;
     fn upsample_presets(&self) -> Vec<String>;
-    fn disc_formats(&self) -> Vec<String>;
+    fn disc_formats(&self, ps3: bool) -> Vec<String>;
     fn profiles(&self) -> Vec<String>;
-    /// Names shown on the Measure page.
+    /// Converters Measure can compare (empty when Measure cannot run).
     fn converters(&self) -> Vec<String>;
+    /// Why Measure cannot run, if it cannot.
+    fn measure_note(&self) -> Option<String>;
     /// True when the engine really reads and writes audio.
     fn is_real(&self) -> bool;
 }
@@ -98,7 +105,9 @@ pub fn fake_disc() -> DiscInfo {
     let t = |no: u32, title: &str, area: &str, len: &str| TrackInfo { no, title: title.into(), area: area.into(), len: len.into() };
     DiscInfo {
         title: "Example Quartet: Test Album (demo disc)".into(),
+        area_names: vec!["Stereo".into(), "Multichannel".into()],
         areas: "2 (Stereo, Multichannel)".into(),
+        note: String::new(),
         tracks: vec![
             t(1, "Opening", "Stereo", "4:12"),
             t(2, "Second Movement", "Stereo", "6:03"),
@@ -145,8 +154,8 @@ impl Engine for FakeEngine {
                     }
                     Job::DiscProbe(_) => Outcome::Disc(fake_disc()),
                     Job::DiscCopy { out_dir, .. } => Outcome::Copied(out_dir.clone()),
-                    Job::Measure { input, .. } => Outcome::Measured(MeasureResult {
-                        subject: std::path::Path::new(input).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+                    Job::Measure { converter, .. } => Outcome::Measured(MeasureResult {
+                        subject: format!("converter {}", converter + 1),
                         rows: vec![
                             ("Peak level".into(), "-6.1 dBFS".into()),
                             ("Noise floor".into(), "-118 dB (20 Hz to 20 kHz)".into()),
@@ -171,8 +180,11 @@ impl Engine for FakeEngine {
     fn upsample_presets(&self) -> Vec<String> {
         vec!["DSD128".into(), "DSD256".into()]
     }
-    fn disc_formats(&self) -> Vec<String> {
+    fn disc_formats(&self, _ps3: bool) -> Vec<String> {
         vec!["DSF".into(), "DFF".into(), "FLAC".into()]
+    }
+    fn measure_note(&self) -> Option<String> {
+        None
     }
     fn profiles(&self) -> Vec<String> {
         vec!["Quick check".into(), "Full analysis".into()]

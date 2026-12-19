@@ -3,6 +3,7 @@
 
 use crate::app::*;
 use crate::lineedit::LineEdit;
+use crate::engine::TrackInfo;
 use crate::model::*;
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
@@ -160,10 +161,10 @@ fn draw_status(f: &mut Frame, app: &App, th: &Th, area: Rect) {
         (Overlay::Help, _) => vec![("any key", "close")],
         (_, Focus::Nav) => vec![(ud, "page"), ("Tab/Enter", "to page"), ("1-5", "jump"), ("?", "help"), ("q", "quit")],
         (_, Focus::Main) => match app.model.page {
-            Page::Disc => vec![("t", "source"), ("i/e", "ISO/PS3"), ("c", "connect"), ("o", "output"), ("f", "format"), ("Enter", "copy"), ("x", "cancel"), ("?", "help")],
+            Page::Disc => vec![("t", "source"), ("i/e", "ISO/PS3"), ("c", "connect"), ("o", "output"), ("f", "format"), ("a", "area"), ("Enter", "copy"), ("x", "cancel"), ("?", "help")],
             Page::Convert | Page::Upsample => vec![("a", "add"), ("o", "output"), ("p", "preset"), ("s", "start"), ("c", "cancel"), ("r", "retry"), ("x", "clear"), ("?", "help")],
             Page::Results => vec![(ud, "select"), ("o", "open folder"), ("Tab", "nav"), ("?", "help")],
-            Page::Measure => vec![("f", "file"), ("p", "profile"), ("r", "run"), ("x", "cancel"), ("Tab", "nav"), ("?", "help")],
+            Page::Measure => vec![("v", "converter"), ("p", "profile"), ("r", "run"), ("x", "cancel"), ("Tab", "nav"), ("?", "help")],
         },
     };
     let mut spans = vec![];
@@ -227,7 +228,7 @@ fn draw_queue(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool) 
 
     if q.files.is_empty() {
         f.render_widget(
-            Paragraph::new(vec![Line::styled("The queue is empty.", th.dim()), Line::from(vec![Span::raw("Press "), Span::styled("a", th.key()), Span::raw(" to add DSF or DFF files.")])]),
+            Paragraph::new(vec![Line::styled("The queue is empty.", th.dim()), Line::from(vec![Span::raw("Press "), Span::styled("a", th.key()), Span::raw(" to add files.")])]),
             rows[2],
         );
     } else {
@@ -313,12 +314,22 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         let blk = th.block(th.dim()).title(Span::styled(" Disc ", th.bold()));
         let inner = blk.inner(rows[1]);
         f.render_widget(blk, rows[1]);
-        let mut lines = vec![Line::styled(info.title.clone(), th.bold()), kv(th, "Areas", Span::raw(info.areas.clone())), kv(th, "Tracks", Span::raw(info.tracks.len().to_string()))];
+        let shown: Vec<&TrackInfo> = info.tracks.iter().filter(|t| info.area_names.len() < 2 || Some(t.area.as_str()) == d.area_name()).collect();
+        let mut lines = vec![Line::styled(info.title.clone(), th.bold())];
+        if !info.areas.is_empty() {
+            lines.push(kv(th, "Areas", Span::raw(info.areas.clone())));
+        }
+        if !info.tracks.is_empty() {
+            lines.push(kv(th, "Tracks", Span::raw(if info.area_names.len() > 1 { format!("{} in {}", shown.len(), d.area_name().unwrap_or("")) } else { shown.len().to_string() })));
+        }
+        if !info.note.is_empty() {
+            lines.push(Line::styled(info.note.clone(), th.dim()));
+        }
         let avail = inner.height as usize;
         let tr_rows = avail.saturating_sub(lines.len() + 1);
-        if tr_rows >= 2 {
+        if tr_rows >= 2 && !shown.is_empty() {
             lines.push(Line::styled(format!("{:<3} {:<18} {:<13} {}", "#", "Title", "Area", "Length"), th.accent()));
-            for t in info.tracks.iter().take(tr_rows) {
+            for t in shown.into_iter().take(tr_rows) {
                 lines.push(Line::raw(format!("{:<3} {:<18} {:<13} {}", t.no, trunc(th, &t.title, 18), t.area, t.len)));
             }
         }
@@ -332,12 +343,17 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         f.render_widget(Paragraph::new(Line::styled(msg, th.dim())).wrap(Wrap { trim: true }), rows[1]);
     }
     let od = if app.model.out_dir.is_empty() { "default".to_string() } else { app.model.out_dir.clone() };
+    let area_txt = match d.area_name() {
+        Some(a) if d.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0) > 1 => format!("   Area {}  (a)", pick(th, a)),
+        _ => String::new(),
+    };
     let mut foot = vec![
         Line::from(vec![Span::styled("Output  ", th.dim()), Span::raw(trunc(th, &od, w.saturating_sub(12))), Span::styled("   (o)", th.dim())]),
         Line::from(
-            vec![Span::styled("Format  ", th.dim()), Span::styled(pick(th, &app.model.formats[d.fmt]), th.bold()), Span::styled("  (f)    ", th.dim())]
+            vec![Span::styled("Format  ", th.dim()), Span::styled(pick(th, app.model.formats().get(d.fmt).map(|s| s.as_str()).unwrap_or("")), th.bold()), Span::styled("  (f)    ", th.dim())]
                 .into_iter()
-                .chain(btn(th, "Enter", "Copy", visible && d.copy.is_none()))
+                .chain(std::iter::once(Span::styled(area_txt, th.dim())))
+                .chain(btn(th, "Enter", "   Copy", visible && d.copy.is_none()))
                 .chain(btn(th, "x", "Cancel", d.copy.is_some()))
                 .collect::<Vec<_>>(),
         ),
@@ -368,15 +384,21 @@ fn draw_results(f: &mut Frame, app: &mut App, th: &Th, area: Rect, focused: bool
 fn draw_measure(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
     let m = &app.model.measure;
     let w = area.width as usize;
-    let mut lines = vec![Line::from(
-        std::iter::once(Span::styled("Converters  ", th.dim())).chain(app.model.converters.iter().map(|c| Span::styled(format!("[{}] ", c), th.bold()))).collect::<Vec<_>>(),
-    )];
+    let mut lines = vec![];
+    if app.model.converters.is_empty() {
+        lines.push(Line::from(vec![Span::styled("Converters  ", th.dim()), Span::raw("none available")]));
+        if let Some(n) = &app.model.measure_note {
+            lines.push(Line::styled(n.clone(), th.accent()));
+        }
+    } else {
+        lines.push(Line::from(
+            std::iter::once(Span::styled("Converters  ", th.dim()))
+                .chain(app.model.converters.iter().enumerate().map(|(i, c)| if i == m.converter { Span::styled(format!("[{}] ", c), th.sel()) } else { Span::styled(format!("[{}] ", c), th.bold()) }))
+                .chain(std::iter::once(Span::styled(" (v)", th.dim())))
+                .collect::<Vec<_>>(),
+        ));
+    }
     lines.push(Line::raw(""));
-    lines.push(Line::from(vec![
-        Span::styled("File     ", th.dim()),
-        Span::raw(if m.input.is_empty() { "No file chosen".to_string() } else { trunc(th, &m.input, w.saturating_sub(24)) }),
-        Span::styled("   (f) browse", th.dim()),
-    ]));
     let radio = |on: bool, s: &str| Span::styled(format!("({}) {}   ", if on { th.g("•", "*") } else { " " }, s), if on { th.bold() } else { th.dim() });
     let running = m.job.is_some();
     let mut prof = vec![Span::styled("Profile  ", th.dim())];
@@ -384,7 +406,7 @@ fn draw_measure(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         prof.push(radio(m.profile == i, p));
     }
     prof.push(Span::styled("(p)   ", th.dim()));
-    prof.extend(btn(th, "r", "Run", !running && !m.input.is_empty()));
+    prof.extend(btn(th, "r", "Run", !running && !app.model.converters.is_empty()));
     prof.extend(btn(th, "x", "Cancel", running));
     lines.push(Line::from(prof));
     lines.push(Line::raw(""));
@@ -423,9 +445,9 @@ fn draw_help(f: &mut Frame, m: &Model, th: &Th, area: Rect) {
         Line::raw(""),
         k("a / o / p", "queues: add files / output folder / preset"),
         k("s c r x d e", "start, cancel, retry, clear done, remove row, show error"),
-        k("t i e c f o", "disc: source, ISO, PS3 address and port, connect, format, output"),
+        k("t i e c f a o", "disc: source, ISO, PS3, connect, format, area, output"),
         k("Enter", "disc: start the copy; x cancels"),
-        k("f r x", "Measure: choose file, run, cancel"),
+        k("v p r x", "Measure: converter, profile, run, cancel"),
         Line::raw(""),
         Line::styled("File browser: arrows/hjkl move, Enter opens a folder or adds a file.", th.dim()),
         Line::styled("Space marks files (A marks all, u clears), Enter adds every marked file.", th.dim()),
@@ -442,9 +464,9 @@ fn draw_browser(f: &mut Frame, b: &Browser, th: &Th, area: Rect) {
     f.render_widget(Clear, r);
     let title = match b.purpose {
         Purpose::Files => " Add DSF / DFF files ",
+        Purpose::PcmFiles => " Add DSD or PCM files ",
         Purpose::OutDir => " Choose output folder ",
         Purpose::Iso => " Choose ISO file ",
-        Purpose::MeasureFile => " Choose a file to measure ",
     };
     let blk = th.block(th.accent()).title(Span::styled(title, th.accent()));
     let inner = blk.inner(r);
@@ -468,7 +490,7 @@ fn draw_browser(f: &mut Frame, b: &Browser, th: &Th, area: Rect) {
     f.render_widget(Paragraph::new(lines), rows[2]);
     let foot = match b.purpose {
         Purpose::OutDir => "c  choose this folder   Enter open folder   Esc close".to_string(),
-        Purpose::Files => format!("Space mark   Enter add marked or current   Esc close   {} marked, {} added", b.marked.len(), b.added),
+        Purpose::Files | Purpose::PcmFiles => format!("Space mark   Enter add marked or current   Esc close   {} marked, {} added", b.marked.len(), b.added),
         _ => "Enter pick   Esc close".to_string(),
     };
     f.render_widget(Paragraph::new(Line::styled(foot, th.dim())), rows[3]);

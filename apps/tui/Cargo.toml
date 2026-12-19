@@ -11,3 +11,4 @@ path = "src/main.rs"
 
 [dependencies]
 ratatui = "0.30"
+dsd-toolbox-core = { path = "../../crates/core" }

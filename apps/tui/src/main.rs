@@ -1,5 +1,6 @@
 //! DSD Toolbox terminal app. GPL-3.0-or-later.
 mod app;
+mod core_engine;
 mod engine;
 mod fsbrowse;
 mod lineedit;
@@ -36,15 +37,15 @@ pub fn build_app(engine: Box<dyn engine::Engine>, files: &[String], ascii: bool)
         let _ = m.convert.add(p);
         let _ = m.upsample.add(p);
     }
-    if let Some(p) = files.first() {
-        m.measure.input = p.clone();
-    }
     App::new(m, color, ascii)
 }
 
 pub fn make_engine(demo: bool) -> Box<dyn engine::Engine> {
-    let _ = demo;
-    Box::new(engine::FakeEngine::new())
+    if demo {
+        Box::new(engine::FakeEngine::new())
+    } else {
+        Box::new(core_engine::CoreEngine::new())
+    }
 }
 
 const HELP: &str = "usage: dsd-toolbox-tui [--ascii] [--demo] [--out DIR] [--dump DIR] [FILE.dsf|FILE.dff ...]
@@ -78,7 +79,7 @@ fn main() -> std::io::Result<()> {
     let demo = flag(&mut args, "--demo");
     let ascii = ascii_flag || locale_is_ascii();
     if let Some(dir) = dump {
-        return snapshot::dump(&dir, &args, ascii_flag);
+        return snapshot::dump(&dir, &args, ascii_flag, demo);
     }
     let mut app = build_app(make_engine(demo), &args, ascii);
     if let Some(o) = out {

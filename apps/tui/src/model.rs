@@ -29,8 +29,8 @@ impl Page {
         match self {
             Page::Disc => "Read a disc image, or a disc in a PS3 over the network.",
             Page::Convert => "Turn DSF and DFF files into PCM.",
-            Page::Upsample => "Raise DSD files to a higher DSD rate.",
-            Page::Results => "Conversions finished in this session.",
+            Page::Upsample => "Raise DSD or PCM files to a higher DSD rate.",
+            Page::Results => "Jobs finished in this session.",
             Page::Measure => "Check what a converter does to your files.",
         }
     }
@@ -102,8 +102,9 @@ impl Queue {
     }
     pub fn add(&mut self, path: &str) -> Result<(), String> {
         let lower = path.to_lowercase();
-        if !(lower.ends_with(".dsf") || lower.ends_with(".dff")) {
-            return Err("only .dsf and .dff files".into());
+        let pcm = self.kind == "Upsample" && (lower.ends_with(".wav") || lower.ends_with(".flac"));
+        if !(lower.ends_with(".dsf") || lower.ends_with(".dff") || pcm) {
+            return Err(if self.kind == "Upsample" { "only .dsf, .dff, .wav and .flac files" } else { "only .dsf and .dff files" }.into());
         }
         if self.files.iter().any(|f| f.path == path) {
             return Err("already in the queue".into());
@@ -140,7 +141,7 @@ impl Queue {
 
 pub struct Measure {
     pub profile: usize,
-    pub input: String,
+    pub converter: usize,
     pub pct: Option<f64>,
     pub job: Option<JobId>,
     pub result: Option<MeasureResult>,
@@ -155,12 +156,17 @@ pub struct Disc {
     pub connecting: Option<JobId>,
     pub info: Option<DiscInfo>,
     pub fmt: usize,
+    pub area: usize,
     pub copy: Option<(JobId, f64)>,
+    pub copy_ms: u64,
     pub copied: Option<String>,
     pub err: Option<String>,
 }
 
 impl Disc {
+    pub fn area_name(&self) -> Option<&str> {
+        self.info.as_ref().and_then(|i| i.area_names.get(self.area)).map(|s| s.as_str())
+    }
     pub fn source(&self) -> Result<DiscSource, String> {
         if self.ps3 {
             let port: u16 = self.port.trim().parse().map_err(|_| "Port must be a number from 1 to 65535".to_string())?;
@@ -186,7 +192,9 @@ pub struct Model {
     pub measure: Measure,
     pub disc: Disc,
     pub notice: Option<String>,
-    pub formats: Vec<String>,
+    pub formats_iso: Vec<String>,
+    pub formats_ps3: Vec<String>,
+    pub measure_note: Option<String>,
     pub profiles: Vec<String>,
     pub converters: Vec<String>,
 }
@@ -199,10 +207,12 @@ impl Model {
             results: vec![],
             convert: Queue::new("Conversion", engine.convert_presets()),
             upsample: Queue::new("Upsample", engine.upsample_presets()),
-            measure: Measure { profile: 0, input: String::new(), pct: None, job: None, result: None, err: None },
-            disc: Disc { ps3: false, iso: String::new(), host: "192.168.1.50".into(), port: "2002".into(), connecting: None, info: None, fmt: 0, copy: None, copied: None, err: None },
+            measure: Measure { profile: 0, converter: 0, pct: None, job: None, result: None, err: None },
+            disc: Disc { ps3: false, iso: String::new(), host: "192.168.1.50".into(), port: "2002".into(), connecting: None, info: None, fmt: 0, area: 0, copy: None, copy_ms: 0, copied: None, err: None },
             notice: None,
-            formats: engine.disc_formats(),
+            formats_iso: engine.disc_formats(false),
+            formats_ps3: engine.disc_formats(true),
+            measure_note: engine.measure_note(),
             profiles: engine.profiles(),
             converters: engine.converters(),
             engine,
@@ -222,6 +232,10 @@ impl Model {
             Page::Upsample => Some(&mut self.upsample),
             _ => None,
         }
+    }
+
+    pub fn formats(&self) -> &[String] {
+        if self.disc.ps3 { &self.formats_ps3 } else { &self.formats_iso }
     }
 
     pub fn cancel_queue(&mut self, p: Page) {
@@ -260,7 +274,8 @@ impl Model {
         if let Ok(source) = self.disc.source() {
             self.disc.copied = None;
             self.disc.err = None;
-            let job = Job::DiscCopy { source, out_dir: self.out_dir.clone(), format: self.disc.fmt };
+            let job = Job::DiscCopy { source, out_dir: self.out_dir.clone(), format: self.disc.fmt, area: self.disc.area };
+            self.disc.copy_ms = 0;
             self.disc.copy = Some((self.engine.submit(job), 0.0));
         }
     }
@@ -274,14 +289,14 @@ impl Model {
         if self.measure.job.is_some() {
             return;
         }
-        if self.measure.input.is_empty() {
-            self.notice = Some("Choose a file to measure first (f)".into());
+        if self.converters.is_empty() {
+            self.notice = Some(self.measure_note.clone().unwrap_or_else(|| "No converter to measure".into()));
             return;
         }
         self.measure.result = None;
         self.measure.err = None;
         self.measure.pct = Some(0.0);
-        self.measure.job = Some(self.engine.submit(Job::Measure { input: self.measure.input.clone(), profile: self.measure.profile }));
+        self.measure.job = Some(self.engine.submit(Job::Measure { converter: self.measure.converter, profile: self.measure.profile }));
     }
     pub fn cancel_measure(&mut self) {
         if let Some(id) = self.measure.job.take() {
@@ -335,6 +350,9 @@ impl Model {
             for f in q.files.iter_mut().filter(|f| f.state == State::Running) {
                 f.elapsed_ms += dt;
             }
+        }
+        if self.disc.copy.is_some() {
+            self.disc.copy_ms += dt;
         }
     }
 
@@ -392,7 +410,10 @@ impl Model {
         if self.disc.connecting == Some(id) {
             self.disc.connecting = None;
             match fin {
-                Ok(Outcome::Disc(d)) => self.disc.info = Some(d),
+                Ok(Outcome::Disc(d)) => {
+                    self.disc.area = 0;
+                    self.disc.info = Some(d)
+                }
                 Ok(_) => {}
                 Err(e) => {
                     self.notice = Some(e.clone());
@@ -404,6 +425,14 @@ impl Model {
             match fin {
                 Ok(Outcome::Copied(p)) => {
                     self.notice = Some("Disc copy finished".into());
+                    let fmts = if self.disc.ps3 { &self.formats_ps3 } else { &self.formats_iso };
+                    self.results.push(DoneRecord {
+                        name: self.disc.info.as_ref().map(|i| i.title.clone()).unwrap_or_else(|| "Disc".into()),
+                        preset: fmts.get(self.disc.fmt).cloned().unwrap_or_default(),
+                        secs: self.disc.copy_ms as f64 / 1000.0,
+                        dir: p.clone(),
+                        out: p.clone(),
+                    });
                     self.disc.copied = Some(p);
                 }
                 Ok(_) => {}

@@ -16,21 +16,22 @@ pub enum Focus {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
     Files,
+    PcmFiles,
     OutDir,
     Iso,
-    MeasureFile,
 }
 
 impl Purpose {
     pub fn filter(self) -> Filter {
         match self {
-            Purpose::Files | Purpose::MeasureFile => Filter::Dsd,
+            Purpose::Files => Filter::Dsd,
+            Purpose::PcmFiles => Filter::DsdPcm,
             Purpose::Iso => Filter::Iso,
             Purpose::OutDir => Filter::DirsOnly,
         }
     }
     pub fn multi(self) -> bool {
-        self == Purpose::Files
+        matches!(self, Purpose::Files | Purpose::PcmFiles)
     }
 }
 
@@ -184,6 +185,7 @@ impl App {
         match k.code {
             KeyCode::Char('t') => {
                 self.model.disc.ps3 = !ps3;
+                self.model.disc.fmt = 0;
                 self.model.disc.info = None;
                 self.model.disc.copied = None;
                 self.model.disc.err = None;
@@ -199,8 +201,14 @@ impl App {
             KeyCode::Char('o') => self.open_browser(Purpose::OutDir),
             KeyCode::Char('c') => self.model.connect(),
             KeyCode::Char('f') | KeyCode::Right | KeyCode::Char('l') => {
-                let n = self.model.formats.len();
+                let n = self.model.formats().len();
                 self.model.disc.fmt = (self.model.disc.fmt + 1) % n;
+            }
+            KeyCode::Char('a') => {
+                let n = self.model.disc.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0);
+                if n > 1 {
+                    self.model.disc.area = (self.model.disc.area + 1) % n;
+                }
             }
             KeyCode::Left | KeyCode::Char('h') | KeyCode::Esc => self.focus = Focus::Nav,
             KeyCode::Enter | KeyCode::Char('y') => {
@@ -225,7 +233,7 @@ impl App {
         match k.code {
             KeyCode::Down | KeyCode::Char('j') => self.sel[si] = (self.sel[si] + 1).min(len.saturating_sub(1)),
             KeyCode::Up | KeyCode::Char('k') => self.sel[si] = self.sel[si].saturating_sub(1),
-            KeyCode::Char('a') => self.open_browser(Purpose::Files),
+            KeyCode::Char('a') => self.open_browser(if page == Page::Upsample { Purpose::PcmFiles } else { Purpose::Files }),
             KeyCode::Char('o') => self.open_browser(Purpose::OutDir),
             KeyCode::Char('p') | KeyCode::Right | KeyCode::Char('l') => self.model.queue_mut(page).unwrap().cycle_preset(1),
             KeyCode::Char('P') => self.model.queue_mut(page).unwrap().cycle_preset(-1),
@@ -298,7 +306,10 @@ impl App {
                 let n = self.model.profiles.len();
                 self.model.measure.profile = (self.model.measure.profile + 1) % n;
             }
-            KeyCode::Char('f') => self.open_browser(Purpose::MeasureFile),
+            KeyCode::Char('v') if !self.model.converters.is_empty() => {
+                let n = self.model.converters.len();
+                self.model.measure.converter = (self.model.measure.converter + 1) % n;
+            }
             KeyCode::Char('r') | KeyCode::Enter => self.model.run_measure(),
             KeyCode::Char('x') | KeyCode::Char('c') => self.model.cancel_measure(),
             _ => {}
@@ -448,7 +459,7 @@ impl App {
             let ps = p.to_string_lossy().into_owned();
             let nm = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| ps.clone());
             match purpose {
-                Purpose::Files => {
+                Purpose::Files | Purpose::PcmFiles => {
                     let page = self.model.page;
                     match self.model.queue_mut(page).map(|q| q.add(&ps)) {
                         Some(Ok(())) => added += 1,
@@ -466,17 +477,6 @@ impl App {
                     msgs.push(format!("ISO: {}", ps));
                     close = true;
                     connect = true;
-                }
-                Purpose::MeasureFile => {
-                    let l = ps.to_lowercase();
-                    if l.ends_with(".dsf") || l.ends_with(".dff") {
-                        self.model.measure.input = ps.clone();
-                        self.model.measure.result = None;
-                        msgs.push(format!("Measure: {}", nm));
-                        close = true;
-                    } else {
-                        msgs.push("only .dsf and .dff files".into());
-                    }
                 }
             }
         }
