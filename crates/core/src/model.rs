@@ -292,6 +292,8 @@ pub struct JobResult {
     /// The folder to show for "open folder".
     pub out_dir: String,
     pub duration_ms: u64,
+    /// Serialized flat: `outcome` (`done|failed|cancelled`) and, for a failure, `error`.
+    #[serde(flatten)]
     pub outcome: Outcome,
     /// Engine notes: clipped samples, input and output rates, report text.
     pub detail: String,

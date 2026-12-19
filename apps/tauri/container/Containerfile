@@ -1,0 +1,5 @@
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install rust cargo gcc pkgconf-pkg-config webkit2gtk4.1-devel gtk3-devel libsoup3-devel \
+    javascriptcoregtk4.1-devel librsvg2-devel openssl-devel \
+    xorg-x11-server-Xvfb xdotool ImageMagick openbox dbus-x11 mesa-dri-drivers adwaita-icon-theme python3 \
+    && dnf clean all

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=DSD Toolbox
+Comment=Convert, upsample and copy DSD audio
+Exec=dsd-toolbox-tauri
+Icon=org.dsdtoolbox.DsdToolbox
+Categories=AudioVideo;Audio;

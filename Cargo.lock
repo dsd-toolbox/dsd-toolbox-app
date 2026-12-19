@@ -971,8 +971,9 @@ dependencies = [
 
 [[package]]
 name = "dsd-toolbox-tauri"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
+ "dsd-toolbox-core",
  "serde",
  "serde_json",
  "tauri",
@@ -985,6 +986,7 @@ dependencies = [
 name = "dsd-toolbox-tui"
 version = "0.1.0"
 dependencies = [
+ "dsd-toolbox-core",
  "ratatui",
 ]
 
