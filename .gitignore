@@ -1,0 +1,7 @@
+target/
+.cargo-home/
+*.flatpak
+apps/tauri/flatpak/build/
+apps/tauri/flatpak/repo/
+apps/tauri/flatpak/.state/
+out/
