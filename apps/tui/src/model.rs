@@ -208,7 +208,7 @@ impl Model {
             convert: Queue::new("Conversion", engine.convert_presets()),
             upsample: Queue::new("Upsample", engine.upsample_presets()),
             measure: Measure { profile: 0, converter: 0, pct: None, job: None, result: None, err: None },
-            disc: Disc { ps3: false, iso: String::new(), host: "192.168.1.50".into(), port: "2002".into(), connecting: None, info: None, fmt: 0, area: 0, copy: None, copy_ms: 0, copied: None, err: None },
+            disc: Disc { ps3: false, iso: String::new(), host: String::new(), port: "2002".into(), connecting: None, info: None, fmt: 0, area: 0, copy: None, copy_ms: 0, copied: None, err: None },
             notice: None,
             formats_iso: engine.disc_formats(false),
             formats_ps3: engine.disc_formats(true),

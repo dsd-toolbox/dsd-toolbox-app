@@ -13,7 +13,7 @@ function previewCore() {
       emit('job', { ...j });
       const iv = setInterval(() => {
         j.pct += 10; if (j.pct >= 100) { clearInterval(iv); j.state = 'done'; j.pct = 100;
-          const r = { id, kind: spec.kind, name, input: j.input, preset: j.preset, output: '/home/you/Music/DSD Toolbox/' + name + '.out', outputs: [], out_dir: '/home/you/Music/DSD Toolbox', duration_ms: 1000, outcome: 'done', detail: 'preview only' };
+          const r = { id, kind: spec.kind, name, input: j.input, preset: j.preset, output: '/path/to/Music/DSD Toolbox/' + name + '.out', outputs: [], out_dir: '/path/to/Music/DSD Toolbox', duration_ms: 1000, outcome: 'done', detail: 'preview only' };
           results.push(r); emit('result', r); }
         emit('job', { ...j });
       }, 200);
@@ -30,12 +30,12 @@ function previewCore() {
 (function () {
   const T = window.__TAURI__;
   if (!T) {  // browser preview (open ui/index.html in Firefox): fake answers, no files touched
-    const demo = ['/home/you/Music/demo-1khz.dsf', '/home/you/Music/demo-440hz.dsf'];
+    const demo = ['/path/to/Music/demo-1khz.dsf', '/path/to/Music/demo-440hz.dsf'];
     window.shell = {
       name: 'preview',
-      openFiles: async () => demo, openIso: async () => '/home/you/Music/demo.iso',
-      openFolder: async () => '/home/you/Music/DSD Toolbox', fileSize: async () => 1500000,
-      showFolder: async () => {}, defaultOutput: async () => '/home/you/Music/DSD Toolbox',
+      openFiles: async () => demo, openIso: async () => '/path/to/Music/demo.iso',
+      openFolder: async () => '/path/to/Music/DSD Toolbox', fileSize: async () => 1500000,
+      showFolder: async () => {}, defaultOutput: async () => '/path/to/Music/DSD Toolbox',
       demoFiles: async () => demo, notify: async (t, b) => console.log('notify', t, b),
       onDrop() {}, onMenu() {},
       ...previewCore(),

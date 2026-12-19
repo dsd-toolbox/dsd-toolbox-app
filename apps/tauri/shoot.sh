@@ -26,6 +26,5 @@ for mode in light dark; do
     import -window root -crop 1100x720+0+0 $OUT/$1-$mode.png
   done
   kill $AP $OB $XP $DBUS_SESSION_BUS_PID 2>/dev/null || true; sleep 1
-  ls /home/aclater 2>/dev/null >/dev/null || true
   ls "$HOME/Music/DSD Toolbox" 2>/dev/null || true
 done

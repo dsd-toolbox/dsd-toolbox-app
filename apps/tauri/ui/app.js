@@ -22,7 +22,7 @@ const st = {
   convert: { files: [], preset: CONVERT_PRESETS[0][0] },
   upsample: { files: [], preset: 'DSD128' },
   measure: { status: null },
-  disc: { tab: 'iso', iso: '', info: null, area: 'stereo', host: '192.168.1.50', port: 2002, ps3: null, fmt: 'dsf', jobId: null, err: '' },
+  disc: { tab: 'iso', iso: '', info: null, area: 'stereo', host: '', port: 2002, ps3: null, fmt: 'dsf', jobId: null, err: '' },
 };
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3500); }
@@ -183,7 +183,7 @@ const pages = {
           ${cur ? `<ol class="tracks" style="margin:8px 0 0;padding-left:1.4em">${cur.tracks.map(t => `<li>${esc(t.title || 'Track ' + t.number)} <span class="muted">${fmtSecs(t.seconds)}</span></li>`).join('')}</ol>` : ''}</div>` : ''}`;
     } else {
       const p = d.ps3;
-      body = `<div class="row"><label class="f">Address<input type="text" id="host" value="${esc(d.host)}"></label><label class="f">Port<input type="number" id="port" value="${d.port}" style="min-width:90px;width:90px"></label><button class="btn" id="conn" style="align-self:flex-end">Check</button></div>
+      body = `<div class="row"><label class="f">Address<input type="text" id="host" value="${esc(d.host)}" placeholder="PS3 address"></label><label class="f">Port<input type="number" id="port" value="${d.port}" style="min-width:90px;width:90px"></label><button class="btn" id="conn" style="align-self:flex-end">Check</button></div>
         <p class="muted">${p ? esc(p.message) : ''}</p>
         <div class="empty">Copying from a PS3 is coming in a later beta.</div>`;
     }
