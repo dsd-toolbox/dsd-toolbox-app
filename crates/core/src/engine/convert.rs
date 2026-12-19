@@ -42,7 +42,13 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         ));
     }
     ensure_dir(&spec.out_dir)?;
-    let out = output_path(spec);
+    let (out, replaces) = match super::resolve(output_path(spec), spec.existing) {
+        super::Target::Write(p, r) => (p, r),
+        super::Target::Skip => {
+            ctx.progress(100.0, "Skipped: the file is already there");
+            return Ok(super::one_file_output(None, false, &spec.out_dir, String::new()));
+        }
+    };
     let direct = spec.format == PcmFormat::Wav && spec.bits == 24;
     let wav24 = if direct {
         out.clone()
@@ -95,11 +101,7 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         }
     }
     ctx.progress(100.0, "Done");
-    Ok(EngineOutput {
-        outputs: vec![out],
-        detail,
-        ..Default::default()
-    })
+    Ok(super::one_file_output(Some(out), replaces, &spec.out_dir, detail))
 }
 
 // DEDUP: TPDF dither and requantizing also exist in dsd2pcm's `pysacd` filter and in dsd-signal / dsd-measure

@@ -23,9 +23,10 @@ function previewCore() {
     cancelAll: async () => {}, removeJob: async id => { delete jobs[id]; emit('removed', id); }, retry: async () => null,
     probeIso: async () => ({ title: 'Example Quartet: Test Album', areas: [{ area: 'stereo', channels: 2, tracks: [{ number: 1, title: 'One', seconds: 200 }, { number: 2, title: 'Two', seconds: 180 }] }] }),
     ps3Status: async () => ({ reachable: false, message: 'preview', tool: { installed: true, problem: '' } }),
+    lookupIso: async () => {}, lookupPs3: async () => {}, lookupCancel: async () => {}, checkExisting: async specs => ({ total: specs.length, existing: 0, folder: '' }),
     probePs3: async () => ({ title: 'Example Quartet: Test Album', areas: [{ area: 'stereo', channels: 2, tracks: [{ number: 1, title: 'One', seconds: 200 }] }] }),
     measureStatus: async () => ({ tool: { installed: false, problem: '' }, converters: [] }),
-    onJob: f => L.job.push(f), onResult: f => L.result.push(f), onRemoved: f => L.removed.push(f),
+    onJob: f => L.job.push(f), onLookup() {}, onResult: f => L.result.push(f), onRemoved: f => L.removed.push(f),
   };
 }
 (function () {
@@ -38,7 +39,7 @@ function previewCore() {
       openFolder: async () => '/path/to/Music/DSD Toolbox', fileSize: async () => 1500000,
       showFolder: async () => {}, defaultOutput: async () => '/path/to/Music/DSD Toolbox',
       demoFiles: async () => demo, notify: async (t, b) => console.log('notify', t, b),
-      onDrop() {}, onMenu() {},
+      onDrop() {}, onMenu() {}, onOpenFile() {}, takeOpenFile: async () => null,
       ...previewCore(),
     };
     return;
@@ -70,6 +71,13 @@ function previewCore() {
     ps3Status: (host, port) => invoke('ps3_status', { host, port }),
     probePs3: (host, port) => invoke('probe_ps3', { host, port }),
     measureStatus: () => invoke('measure_status'),
+    lookupIso: path => invoke('lookup_iso', { path }),
+    lookupPs3: (host, port) => invoke('lookup_ps3', { host, port }),
+    lookupCancel: key => invoke('lookup_cancel', { key }),
+    checkExisting: specs => invoke('check_existing', { specs }),
+    takeOpenFile: () => invoke('take_open_file'),
+    onLookup: cb => T.event.listen('lookup', e => cb(e.payload.data)),
+    onOpenFile: cb => T.event.listen('open-file', e => cb(e.payload)),
     onJob: cb => T.event.listen('job', e => cb(e.payload.data)),
     onResult: cb => T.event.listen('result', e => cb(e.payload.data)),
     onRemoved: cb => T.event.listen('removed', e => cb(e.payload.data)),

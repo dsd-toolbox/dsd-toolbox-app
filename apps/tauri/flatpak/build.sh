@@ -12,6 +12,10 @@ install -Dm755 $BIN "$OUT/build/files/bin/dsd-toolbox-tauri"
 mkdir -p "$OUT/build/files/share/icons"
 cp -r ../../../packaging/data/icons/hicolor "$OUT/build/files/share/icons/"
 install -Dm644 $APP.desktop "$OUT/build/files/share/applications/$APP.desktop"
+# Right-click support: the SACD image type (flatpak exports mime packages named after the app id) and a KDE
+# service menu entry (Dolphin reads it when the file is also copied to ~/.local/share/kio/servicemenus).
+install -Dm644 $APP.xml "$OUT/build/files/share/mime/packages/$APP.xml"
+install -Dm644 $APP.servicemenu.desktop "$OUT/build/files/share/kio/servicemenus/$APP.desktop"
 # Files are chosen through the portal file chooser; the default output folder is ~/Music/DSD Toolbox
 # (xdg-music), which the app needs to write to.
 flatpak build-finish "$OUT/build" --command=dsd-toolbox-tauri \

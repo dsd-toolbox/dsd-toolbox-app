@@ -2,7 +2,7 @@
 //! input; DSD input goes to DSD128 and up.
 
 use super::{ensure_dir, stem, Ctx, EngineError, EngineOutput};
-use crate::model::UpsampleSpec;
+use crate::model::{Existing, UpsampleSpec};
 use dsd2pcm::wav::{WavFormat, WavWriter};
 use dsd_upsample::{convert_file_with, Options, Output};
 use std::path::PathBuf;
@@ -99,36 +99,44 @@ pub fn run(spec: &UpsampleSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> 
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if DECODED.contains(&ext.as_str()) && !NATIVE.contains(&ext.as_str()) {
-        ensure_dir(&spec.out_dir)?;
+    ensure_dir(&spec.out_dir)?;
+    let (want, replaces) = match super::resolve(output_path(spec), spec.existing) {
+        super::Target::Write(p, r) => (p, r),
+        super::Target::Skip => {
+            ctx.progress(100.0, "Skipped: the file is already there");
+            return Ok(super::one_file_output(None, false, &spec.out_dir, String::new()));
+        }
+    };
+    let mut o = if DECODED.contains(&ext.as_str()) && !NATIVE.contains(&ext.as_str()) {
         let tmp = spec.out_dir.join(format!(".{}.dsdtb-tmp.wav", stem(&spec.input)));
         let r = decode_to_wav(&spec.input, &tmp, ctx);
         let r = r.and_then(|_| {
             let inner = UpsampleSpec {
                 input: tmp.clone(),
+                existing: Existing::Replace,
                 ..spec.clone()
             };
-            let mut o = run_native(&inner, ctx, 30.0)?;
+            let tmp_out = output_path(&inner);
+            let mut o = run_native(&inner, &tmp_out, ctx, 30.0)?;
             // the output is named after the original file
-            let want = output_path(spec);
-            if o.outputs[0] != want {
-                std::fs::rename(&o.outputs[0], &want).map_err(EngineError::failed)?;
-                o.outputs[0] = want;
-            }
+            std::fs::rename(&tmp_out, &want).map_err(EngineError::failed)?;
+            o.outputs[0] = want.clone();
             Ok(o)
         });
         let _ = std::fs::remove_file(&tmp);
-        return r;
-    }
-    run_native(spec, ctx, 0.0)
+        r?
+    } else {
+        run_native(spec, &want, ctx, 0.0)?
+    };
+    let out = o.outputs.pop();
+    Ok(super::one_file_output(out, replaces, &spec.out_dir, o.detail))
 }
 
-fn run_native(spec: &UpsampleSpec, ctx: &Ctx, base: f64) -> Result<EngineOutput, EngineError> {
+fn run_native(spec: &UpsampleSpec, out: &std::path::Path, ctx: &Ctx, base: f64) -> Result<EngineOutput, EngineError> {
     if !MULTS.contains(&spec.mult) {
         return Err(EngineError::failed(format!("unsupported DSD rate DSD{}", spec.mult)));
     }
-    ensure_dir(&spec.out_dir)?;
-    let out = output_path(spec);
+    let out = out.to_path_buf();
     let opts = Options::new(Output::Dsd { mult: spec.mult });
     opts.validate().map_err(EngineError::failed)?;
     let name = spec.input.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

@@ -137,6 +137,35 @@ pub struct Options {
     pub cover_file: String,
     /// The network client for MusicBrainz and the Cover Art Archive (default: the live service).
     pub fetch: Option<FetchHandle>,
+    /// A lookup made earlier (see [`lookup_areas`]): the copy uses it and asks the service nothing.
+    pub prefetched: Option<Arc<Prefetched>>,
+    /// A file that is already there is kept and the new one gets ` (2)` (with `overwrite`, the file is
+    /// replaced; with neither, it is skipped).
+    pub keep_both: bool,
+}
+
+/// What a MusicBrainz lookup found for one area.
+#[derive(Clone, Debug)]
+pub struct PrefetchedArea {
+    pub slot: Slot,
+    pub matched: Option<musicbrainz::Match>,
+    pub cover: Option<musicbrainz::Picture>,
+    /// The lookup failed (the service was busy, no network), as opposed to finding nothing.
+    pub failed: bool,
+    /// The lookup's notes and warnings (`true`: a warning), in order, for the copy to report.
+    pub messages: Vec<(bool, String)>,
+}
+
+/// The lookups of a disc, one per area.
+#[derive(Clone, Debug, Default)]
+pub struct Prefetched {
+    pub areas: Vec<PrefetchedArea>,
+}
+
+impl Prefetched {
+    pub fn area(&self, slot: Slot) -> Option<&PrefetchedArea> {
+        self.areas.iter().find(|a| a.slot == slot)
+    }
 }
 
 /// A [`Fetch`] to use instead of the live service (tests, recordings).
@@ -179,6 +208,8 @@ impl Default for Options {
             cover_size: "1200".into(),
             cover_file: "cover.jpg".into(),
             fetch: None,
+            prefetched: None,
+            keep_both: false,
         }
     }
 }
@@ -202,6 +233,10 @@ pub struct Report {
     pub gaps: Vec<Gap>,
     pub failed: usize,
     pub skipped: usize,
+    /// Of `skipped`, the files that were already there.
+    pub skipped_existing: usize,
+    /// Of `files`, the ones that replaced a file that was there.
+    pub replaced: usize,
     /// Tracks that started provisionally.
     pub provisional: bool,
     /// Set when a provisional start turned out wrong on this image: frames before this one may
@@ -650,12 +685,14 @@ fn lookup(
     o: &Options,
     on: &mut dyn FnMut(Event),
     covers: &mut Vec<(Slot, musicbrainz::Picture)>,
+    failed: &mut bool,
 ) -> Option<musicbrainz::Match> {
     let disc = musicbrainz::disc_view(toc);
     let view = musicbrainz::area_view(area);
     let found = match client.find_release(&disc, &view, o.mb_release.as_deref(), o.mb_text_search, 3.0) {
         Ok(m) => m,
         Err(e) => {
+            *failed = true;
             on(Event::Warning {
                 message: format!("MusicBrainz lookup failed: {}", for_terminal(&e.to_string())),
             });
@@ -701,6 +738,55 @@ fn lookup(
 
 fn emit(on: &mut dyn FnMut(Event), e: Event) {
     on(e)
+}
+
+/// Looks the disc up on MusicBrainz (and fetches the cover) for every area `o.areas` selects, from the
+/// table of contents only. The result goes to `Options::prefetched`. `on` gets the notes and warnings.
+pub fn lookup_areas(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &mut dyn FnMut(Event)) -> Result<Prefetched> {
+    let workdir = o.workdir.clone().unwrap_or_else(std::env::temp_dir);
+    let opened: Opened = {
+        let mut ctx = Ctx {
+            cancel,
+            events: on_event,
+            workdir: &workdir,
+        };
+        src.open(Want::Toc, &mut ctx)?
+    };
+    let disc = open_disc(&opened.image)?;
+    let toc = disc.toc().clone();
+    let live = Live::new();
+    let handle: Option<Arc<dyn Fetch>> = o.fetch.as_ref().map(|h| Arc::clone(&h.0));
+    let mut out = Prefetched::default();
+    for area in toc.areas.iter().filter(|a| match o.areas {
+        Areas::Stereo => a.slot == Slot::TwoChannel,
+        Areas::Multichannel => a.slot != Slot::TwoChannel,
+        Areas::Both => true,
+    }) {
+        let mut covers = Vec::new();
+        let mut failed = false;
+        let mut messages: Vec<(bool, String)> = Vec::new();
+        let matched = lookup(
+            &Client::new(handle.as_deref().unwrap_or(&live)),
+            &toc,
+            area,
+            o,
+            &mut |e| match e {
+                Event::Warning { message } => messages.push((true, message)),
+                Event::Note { message } => messages.push((false, message)),
+                _ => {}
+            },
+            &mut covers,
+            &mut failed,
+        );
+        out.areas.push(PrefetchedArea {
+            slot: area.slot,
+            matched,
+            cover: covers.pop().map(|(_, p)| p),
+            failed,
+            messages,
+        });
+    }
+    Ok(out)
 }
 
 /// Copies the disc `src` to files as `o` says. Events report progress; `cancel` stops it at the
@@ -769,7 +855,23 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
     let mut covers: Vec<(Slot, musicbrainz::Picture)> = Vec::new();
     for area in &areas {
         let aname = area_name(area.slot);
-        let matched = if o.musicbrainz {
+        let matched = if let Some(p) = o.prefetched.as_ref().and_then(|p| p.area(area.slot)) {
+            for (warn, message) in &p.messages {
+                let message = message.clone();
+                emit(
+                    on_event,
+                    if *warn {
+                        Event::Warning { message }
+                    } else {
+                        Event::Note { message }
+                    },
+                );
+            }
+            if let Some(c) = &p.cover {
+                covers.push((area.slot, c.clone()));
+            }
+            p.matched.clone()
+        } else if o.musicbrainz {
             lookup(
                 &Client::new(handle.as_deref().unwrap_or(&live)),
                 &toc,
@@ -777,10 +879,19 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
                 o,
                 &mut |e| emit(on_event, e),
                 &mut covers,
+                &mut false,
             )
         } else {
             None
         };
+        if matched.is_none() && crate::tags::album_and_artist(&toc, area).2 {
+            emit(
+                on_event,
+                Event::Note {
+                    message: "disc text has album and artist swapped; corrected".into(),
+                },
+            );
+        }
         let wanted: Vec<usize> = (0..area.tracks.len())
             .filter(|&i| o.tracks.is_empty() || o.tracks.contains(&u32::from(area.tracks[i].number)))
             .collect();
@@ -832,6 +943,9 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
         avoid_other_discs(&mut plan, o.portable_names, &mut |m| emit(on_event, Event::Warning { message: m }))?;
         for it in &mut plan {
             it.path = naming::unique_path(&it.path, &mut seen);
+            if o.keep_both && !o.overwrite && it.path.exists() {
+                it.path = naming::unique_on_disk(&it.path, &mut seen);
+            }
             if !inside(&o.output_dir, &it.path) {
                 return Err(Error::Refused(format!(
                     "refusing to write outside the output folder: {}",
@@ -874,6 +988,8 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
         layout: Layout,
         tmp: PathBuf,
         dst: bool,
+        /// A file is there already and this one replaces it.
+        replaces: bool,
     }
     // sacd_extract writes each ISRC as stored (spaces kept): read the fields from the area TOCs
     let mut stored: Vec<(Slot, Vec<Option<Vec<u8>>>)> = Vec::new();
@@ -918,6 +1034,7 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
                     },
                 );
                 report.skipped += 1;
+                report.skipped_existing += 1;
                 continue;
             }
             let is_dst = area.frame_format & 0x0f == 0;
@@ -977,12 +1094,14 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
             };
             let name = it.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let tmp = it.path.with_file_name(format!(".{name}.{}.part", std::process::id()));
+            let replaces = it.path.exists();
             jobs.push(Job {
                 item: it,
                 area,
                 layout,
                 tmp,
                 dst: want_dst,
+                replaces,
             });
         }
     }
@@ -1038,6 +1157,7 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
             layout,
             tmp,
             dst,
+            replaces,
         } = job;
         emit(
             on_event,
@@ -1170,6 +1290,9 @@ pub fn copy(src: &dyn DiscSource, o: &Options, cancel: &CancelToken, on_event: &
                 invalid_frames: stats.invalid,
             },
         );
+        if *replaces {
+            report.replaced += 1;
+        }
         report.files.push(item.path.clone());
     }
     verifier.finish();

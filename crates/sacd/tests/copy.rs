@@ -153,6 +153,36 @@ fn existing_files_are_kept_unless_overwrite() {
 }
 
 #[test]
+fn the_report_counts_skipped_replaced_and_kept_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let o = opts(dir.path());
+    let first = run(&o).1.unwrap();
+    assert_eq!((first.files.len(), first.replaced, first.skipped_existing), (3, 0, 0));
+    // skip: nothing is written, all three are counted as already there
+    let skip = run(&o).1.unwrap();
+    assert_eq!((skip.files.len(), skip.skipped, skip.skipped_existing), (0, 3, 3));
+    // replace: all three are written over the old ones
+    let mut r = o.clone();
+    r.overwrite = true;
+    let rep = run(&r).1.unwrap();
+    assert_eq!((rep.files.len(), rep.replaced, rep.skipped), (3, 3, 0));
+    // keep both: the old files stay and the new ones are "name (2)"
+    let before = files(dir.path());
+    let mut k = o.clone();
+    k.keep_both = true;
+    let both = run(&k).1.unwrap();
+    assert_eq!((both.files.len(), both.replaced, both.skipped), (3, 0, 0));
+    assert!(both
+        .files
+        .iter()
+        .all(|f| f.file_name().unwrap().to_string_lossy().contains(" (2).dsf")));
+    assert_eq!(files(dir.path()).len(), before.len() + 3);
+    for f in &before {
+        assert!(f.exists());
+    }
+}
+
+#[test]
 fn dry_run_plans_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut o = opts(dir.path());

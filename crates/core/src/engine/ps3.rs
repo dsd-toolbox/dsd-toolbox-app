@@ -40,6 +40,8 @@ impl Ps3Backend for SacdPs3 {
                 tracks: &spec.tracks,
                 container: spec.container,
                 lookup: spec.lookup,
+                existing: spec.existing,
+                key: &super::lookup::key_ps3(&spec.host, spec.port),
             },
             true,
             ctx,
@@ -59,4 +61,22 @@ pub fn check_reachable(host: &str, port: u16) -> Result<(), String> {
         }
     }
     Err(format!("cannot connect to {host}:{port}: {last}"))
+}
+
+/// The files a copy of the disc in the PS3 would write.
+pub fn plan(spec: &Ps3Spec) -> Result<Vec<std::path::PathBuf>, EngineError> {
+    let (ctx, _) = Ctx::detached();
+    disc::plan(
+        &Ps3Source::new(&spec.host, spec.port),
+        &disc::CopyArgs {
+            out_dir: &spec.out_dir,
+            area: spec.area,
+            tracks: &spec.tracks,
+            container: spec.container,
+            lookup: spec.lookup,
+            existing: spec.existing,
+            key: &super::lookup::key_ps3(&spec.host, spec.port),
+        },
+        &ctx,
+    )
 }

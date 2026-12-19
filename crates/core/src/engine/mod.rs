@@ -6,6 +6,7 @@ pub mod convert;
 pub mod disc;
 pub mod flac;
 pub mod iso;
+pub mod lookup;
 pub mod m4a;
 pub mod measure;
 pub mod ps3;
@@ -118,6 +119,56 @@ pub fn sanitize(s: &str) -> String {
         "untitled".into()
     } else {
         t.chars().take(120).collect()
+    }
+}
+
+/// Where a file goes, given what the user chose for files that are already there.
+pub(crate) enum Target {
+    /// Write here; the flag says a file is replaced.
+    Write(PathBuf, bool),
+    Skip,
+}
+
+pub(crate) fn resolve(path: PathBuf, policy: crate::model::Existing) -> Target {
+    use crate::model::Existing;
+    if !path.exists() {
+        return Target::Write(path, false);
+    }
+    match policy {
+        Existing::Skip => Target::Skip,
+        Existing::Replace => Target::Write(path, true),
+        Existing::KeepBoth => Target::Write(keep_both_name(&path), false),
+    }
+}
+
+/// The first of `name (2).ext`, `name (3).ext`, ... that does not exist.
+pub fn keep_both_name(path: &Path) -> PathBuf {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..)
+        .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .expect("a free name")
+}
+
+/// The result of a job that wrote (or skipped) one file.
+pub(crate) fn one_file_output(out: Option<PathBuf>, replaced: bool, dir: &Path, detail: String) -> EngineOutput {
+    let summary = crate::model::Summary {
+        written: usize::from(out.is_some() && !replaced),
+        skipped: usize::from(out.is_none()),
+        replaced: usize::from(out.is_some() && replaced),
+        failed: 0,
+        folder: dir.display().to_string(),
+    };
+    let detail = if detail.is_empty() {
+        summary.text()
+    } else {
+        format!("{detail}; {}", summary.text())
+    };
+    EngineOutput {
+        outputs: out.into_iter().collect(),
+        detail,
+        data: serde_json::to_value(&summary).ok(),
     }
 }
 

@@ -14,6 +14,10 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = { version = "2", default-features = false, features = ["xdg-portal"] }
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
+# A second launch (the file manager's "Open With") hands its file to the open window.
+tauri-plugin-single-instance = "2"
+# The window keeps the size and maximized state the user left it in (no position: Wayland does not allow it).
+tauri-plugin-window-state = "2"
 serde.workspace = true
 serde_json.workspace = true
 dsd-toolbox-core = { path = "../../../crates/core" }

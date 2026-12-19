@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// The pages of the app, in navigation order.
-pub const PAGES: [Page; 5] = [Page::Disc, Page::Convert, Page::Upsample, Page::Results, Page::Measure];
+pub const PAGES: [Page; 5] = [Page::Disc, Page::Convert, Page::Upsample, Page::Measure, Page::Results];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -121,6 +121,50 @@ impl PcmFormat {
     }
 }
 
+/// What to do with an output file that is already there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Existing {
+    /// Leave it, write nothing (the default: nothing is overwritten unless the user chooses it).
+    #[default]
+    Skip,
+    Replace,
+    /// Keep it and write the new file as `name (2)`.
+    KeepBoth,
+}
+
+/// What a finished copy, conversion or upsampling did with its files. Sent as the job result's `data`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    /// New files.
+    pub written: usize,
+    /// Files left alone because they were already there.
+    pub skipped: usize,
+    /// Files that were there and were replaced.
+    pub replaced: usize,
+    pub failed: usize,
+    /// The folder the files are in.
+    pub folder: String,
+}
+
+impl Summary {
+    pub fn text(&self) -> String {
+        format!(
+            "{} written, {} skipped (already there), {} replaced, {} failed",
+            self.written, self.skipped, self.replaced, self.failed
+        )
+    }
+}
+
+/// Which of the planned output files already exist.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ExistingCheck {
+    pub total: usize,
+    pub existing: usize,
+    /// The folder of the first file.
+    pub folder: String,
+}
+
 fn bits24() -> u32 {
     24
 }
@@ -139,6 +183,8 @@ pub struct ConvertSpec {
     /// 16 or 24.
     #[serde(default = "bits24")]
     pub bits: u32,
+    #[serde(default)]
+    pub existing: Existing,
 }
 
 /// DSD or PCM to a higher DSD rate.
@@ -151,6 +197,8 @@ pub struct UpsampleSpec {
     /// Output container.
     #[serde(default)]
     pub container: DsdContainer,
+    #[serde(default)]
+    pub existing: Existing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -194,6 +242,8 @@ pub struct IsoSpec {
     /// Look the disc up on MusicBrainz and embed the front cover (needs the network; on by default).
     #[serde(default = "yes")]
     pub lookup: bool,
+    #[serde(default)]
+    pub existing: Existing,
 }
 
 /// Copy a disc in a PS3 running SACD Ripper, over the network.
@@ -211,6 +261,8 @@ pub struct Ps3Spec {
     /// Look the disc up on MusicBrainz and embed the front cover (needs the network; on by default).
     #[serde(default = "yes")]
     pub lookup: bool,
+    #[serde(default)]
+    pub existing: Existing,
 }
 
 fn yes() -> bool {
@@ -367,6 +419,8 @@ pub enum Event {
     Result(JobResult),
     /// A job was removed from the list.
     Removed(JobId),
+    /// The lookup of a loaded disc started, finished or failed.
+    Lookup(LookupInfo),
 }
 
 // ---- disc information
@@ -391,7 +445,34 @@ pub struct DiscInfo {
     /// The album artist, or the disc artist when the album has none; empty when the disc names nobody.
     #[serde(default)]
     pub artist: String,
+    /// A correction made to the disc's own text, in words for the UI (empty: none).
+    #[serde(default)]
+    pub note: String,
     pub areas: Vec<AreaInfo>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LookupStatus {
+    Running,
+    Matched,
+    /// The service answered and knows no such release.
+    NoMatch,
+    /// The service could not be reached or was busy.
+    Failed,
+}
+
+/// The MusicBrainz lookup started when a disc was loaded, as the listing shows it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LookupInfo {
+    /// Identifies the disc: see `Core::lookup_iso`.
+    pub key: String,
+    pub status: LookupStatus,
+    pub title: String,
+    pub artist: String,
+    pub year: String,
+    /// The cover as a `data:` URL, when there is one.
+    pub cover: Option<String>,
 }
 
 // ---- tool status

@@ -229,6 +229,7 @@ fn music(rate: u32, file: &str) -> (Vec<i32>, PathBuf, tempfile::TempDir) {
     let dir = tmp();
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
         input: PathBuf::from("../../testdata").join(file),
         out_dir: dir.path().into(),
         rate_hz: rate,

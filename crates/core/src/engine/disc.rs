@@ -2,12 +2,14 @@
 //! ISO file and for a PS3 alike. Maps the crate's events to the job's progress, and the job's
 //! cancel flag to the crate's cancel token.
 
+use super::lookup::{self, Cached};
 use super::{ensure_dir, Ctx, EngineError, EngineOutput};
-use crate::model::{AreaChoice, AreaInfo, DiscInfo, DsdContainer, TrackInfo};
+use crate::model::{AreaChoice, AreaInfo, DiscInfo, DsdContainer, Existing, Summary, TrackInfo};
 use dsd_toolbox_sacd::source::Ctx as SrcCtx;
 use dsd_toolbox_sacd::{copy as sacd_copy, read_info, Areas, CancelToken, Container, DiscSource, Error, Event, Options, Want};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 fn map_err(e: Error) -> EngineError {
     match e {
@@ -63,6 +65,19 @@ pub fn probe(source: &dyn DiscSource) -> Result<DiscInfo, EngineError> {
     } else {
         info.album_artist.clone()
     };
+    // the same correction the copy makes to the tags when MusicBrainz knows nothing better
+    let performers: Vec<Option<String>> = info
+        .areas
+        .first()
+        .map(|a| a.tracks.iter().map(|t| Some(t.performer.clone())).collect())
+        .unwrap_or_default();
+    let (title, artist, swapped) = dsd_toolbox_sacd::tags::unswap(Some(title), Some(artist), &performers);
+    let (title, artist) = (title.unwrap_or_default(), artist.unwrap_or_default());
+    let note = if swapped {
+        "The disc's own text has the album and the artist swapped; corrected.".to_string()
+    } else {
+        String::new()
+    };
     let areas = info
         .areas
         .iter()
@@ -87,6 +102,7 @@ pub fn probe(source: &dyn DiscSource) -> Result<DiscInfo, EngineError> {
     Ok(DiscInfo {
         title,
         artist,
+        note,
         areas,
     })
 }
@@ -99,32 +115,68 @@ pub struct CopyArgs<'a> {
     pub tracks: &'a [u32],
     pub container: DsdContainer,
     pub lookup: bool,
+    pub existing: Existing,
+    /// The disc's key in the lookup cache (see [`lookup::key_iso`]).
+    pub key: &'a str,
 }
 
-pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
-    let CopyArgs {
-        out_dir,
-        area,
-        tracks,
-        container,
-        lookup,
-    } = *a;
-    ensure_dir(out_dir)?;
-    let options = Options {
-        container: match container {
+/// How long a copy waits for the lookup that was started when the disc was loaded.
+const LOOKUP_DEADLINE: Duration = Duration::from_secs(150);
+
+/// The options of a copy; with `lookup`, the lookup started at load time is waited for and used.
+fn options_for(a: &CopyArgs, network: bool, ctx: &Ctx, dry_run: bool) -> Options {
+    let mut options = Options {
+        container: match a.container {
             DsdContainer::Dsf => Container::Dsf,
             DsdContainer::Dff => Container::Dff,
         },
-        output_dir: out_dir.to_path_buf(),
-        areas: match area {
+        output_dir: a.out_dir.to_path_buf(),
+        areas: match a.area {
             Some(AreaChoice::Multichannel) => Areas::Multichannel,
             _ => Areas::Stereo,
         },
-        tracks: tracks.to_vec(),
-        musicbrainz: lookup,
-        cover: lookup,
+        tracks: a.tracks.to_vec(),
+        musicbrainz: a.lookup,
+        cover: a.lookup,
+        overwrite: a.existing == Existing::Replace,
+        keep_both: a.existing == Existing::KeepBoth,
+        dry_run,
         ..Options::default()
     };
+    if a.lookup {
+        let base = if network { 50.0 } else { 0.0 };
+        match lookup::wait(a.key, ctx, LOOKUP_DEADLINE, || {
+            ctx.message(base, "Waiting for the MusicBrainz lookup that started when the disc was loaded…")
+        }) {
+            Cached::Ready(p) => {
+                options.prefetched = Some(p);
+                options.musicbrainz = false;
+            }
+            Cached::None => {
+                if !dry_run {
+                    ctx.message(base, "Looking up names and cover art on MusicBrainz…");
+                }
+            }
+            Cached::TimedOut => {
+                options.musicbrainz = false;
+                ctx.message(base, "The MusicBrainz lookup took too long; using the disc's own text");
+            }
+        }
+    }
+    options
+}
+
+/// The files a copy would write, with the same names (and the same lookup) as the copy.
+pub fn plan(source: &dyn DiscSource, a: &CopyArgs, ctx: &Ctx) -> Result<Vec<PathBuf>, EngineError> {
+    let options = options_for(a, false, ctx, true);
+    let report = with_token(ctx, |token| sacd_copy(source, &options, token, &mut |_| {})).map_err(map_err)?;
+    Ok(report.planned.into_iter().map(|p| p.path).collect())
+}
+
+pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
+    ensure_dir(a.out_dir)?;
+    let options = options_for(a, network, ctx, false);
+    let lookup = options.musicbrainz;
     let base = if network { 50.0 } else { 0.0 };
     let mut handler = |e: Event| match e {
         Event::Network {
@@ -153,7 +205,7 @@ pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> 
         _ => {}
     };
     if lookup && !network {
-        // the lookup and the cover download come before the first track; say so, or the bar looks stuck
+        // no lookup was started at load time: it comes before the first track, so say so
         ctx.message(base, "Looking up names and cover art on MusicBrainz…");
     }
     let report = with_token(ctx, |token| sacd_copy(source, &options, token, &mut handler)).map_err(|e| {
@@ -164,20 +216,34 @@ pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> 
             map_err(e)
         }
     })?;
+    let folder = report
+        .planned
+        .first()
+        .and_then(|p| p.path.parent())
+        .unwrap_or(a.out_dir)
+        .display()
+        .to_string();
+    let summary = Summary {
+        written: report.files.len().saturating_sub(report.replaced),
+        skipped: report.skipped,
+        replaced: report.replaced,
+        failed: report.failed,
+        folder,
+    };
     if report.failed > 0 {
-        return Err(EngineError::failed(format!("{} track(s) could not be written", report.failed)));
+        return Err(EngineError::failed(format!(
+            "{}; see the folder for what was written",
+            summary.text()
+        )));
     }
-    ctx.progress(100.0, "Done");
-    let mut detail = format!("{} file(s) from {}", report.files.len(), source.label());
-    if report.skipped > 0 {
-        detail.push_str(&format!(", {} skipped", report.skipped));
-    }
+    ctx.progress(100.0, &summary.text());
+    let mut detail = format!("{} file(s) from {}: {}", report.files.len(), source.label(), summary.text());
     if !report.gaps.is_empty() {
         detail.push_str(&format!(", {} damaged span(s)", report.gaps.len()));
     }
     Ok(EngineOutput {
         outputs: report.files,
         detail,
-        ..Default::default()
+        data: serde_json::to_value(&summary).ok(),
     })
 }

@@ -151,20 +151,20 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     settle(&mut app, demo, 20_000);
     k(&mut app, "2");
     out("2-convert-done", 100, 30, &mut app)?;
-    k(&mut app, "4");
-    out("4-results", 100, 30, &mut app)?;
-    // Measure
     k(&mut app, "5");
-    out("5-measure", 100, 30, &mut app)?;
+    out("5-results", 100, 30, &mut app)?;
+    // Measure
+    k(&mut app, "4");
+    out("4-measure", 100, 30, &mut app)?;
     k(&mut app, "r");
     if demo {
         app.tick(4000);
-        out("5-measure-running", 100, 30, &mut app)?;
+        out("4-measure-running", 100, 30, &mut app)?;
         app.tick(7000);
     } else {
         settle(&mut app, demo, 0);
     }
-    out("5-measure-done", 100, 30, &mut app)?;
+    out("4-measure-done", 100, 30, &mut app)?;
     k(&mut app, "?");
     out("help", 100, 30, &mut app)?;
     k(&mut app, "x");
@@ -495,7 +495,7 @@ mod tests {
         let mut app = real_app(&[], &out);
         assert!(app.model.converters.is_empty());
         assert!(app.model.measure_note.as_deref().unwrap_or("").contains("later beta"));
-        k(&mut app, "5r");
+        k(&mut app, "4r");
         app.tick(1);
         assert!(
             app.toast.as_ref().map(|t| t.0.contains("later beta")).unwrap_or(false),

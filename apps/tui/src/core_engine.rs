@@ -93,6 +93,7 @@ impl Engine for CoreEngine {
     fn submit(&mut self, job: Job) -> JobId {
         let spec = match job {
             Job::Convert { input, out_dir, preset } => c::JobSpec::Convert(c::ConvertSpec {
+                existing: c::Existing::default(),
                 input: input.into(),
                 out_dir: out_dir.into(),
                 rate_hz: CONVERT[preset.min(CONVERT.len() - 1)].2,
@@ -107,6 +108,7 @@ impl Engine for CoreEngine {
                     c::DsdContainer::Dsf
                 };
                 c::JobSpec::Upsample(c::UpsampleSpec {
+                    existing: c::Existing::default(),
                     input: input.into(),
                     out_dir: out_dir.into(),
                     mult,
@@ -148,6 +150,7 @@ impl Engine for CoreEngine {
                 };
                 match source {
                     DiscSource::Iso(p) => c::JobSpec::DiscIso(c::IsoSpec {
+                        existing: c::Existing::default(),
                         iso: PathBuf::from(p),
                         out_dir: out_dir.into(),
                         area,
@@ -156,6 +159,7 @@ impl Engine for CoreEngine {
                         container: if format == 1 { c::DsdContainer::Dff } else { c::DsdContainer::Dsf },
                     }),
                     DiscSource::Ps3 { host, port } => c::JobSpec::DiscPs3(c::Ps3Spec {
+                        existing: c::Existing::default(),
                         host,
                         port,
                         out_dir: out_dir.into(),
@@ -215,7 +219,7 @@ impl Engine for CoreEngine {
                     out.push(Ev::Finished(r.id, res));
                     self.core.remove(r.id);
                 }
-                c::Event::Removed(_) => {}
+                c::Event::Removed(_) | c::Event::Lookup(_) => {}
             }
         }
         out

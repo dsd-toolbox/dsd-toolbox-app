@@ -19,6 +19,7 @@ fn convert_makes_a_valid_wav() {
     let dir = tempfile::tempdir().unwrap();
     let (core, rx) = Core::new();
     let id = core.submit(JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
         input: testdata("test-stereo-dsd64-1khz.dsf"),
         out_dir: dir.path().into(),
         rate_hz: 88_200,
@@ -68,6 +69,7 @@ fn upsample_makes_a_valid_dsf() {
     let dir = tempfile::tempdir().unwrap();
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Upsample(UpsampleSpec {
+        existing: Default::default(),
         input: testdata("test-stereo-dsd64-440hz.dsf"),
         out_dir: dir.path().into(),
         mult: 128,
@@ -93,12 +95,14 @@ fn cancel_stops_a_job_and_leaves_no_output() {
     let dir = tempfile::tempdir().unwrap();
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Upsample(UpsampleSpec {
+        existing: Default::default(),
         input: testdata("test-stereo-dsd64-440hz.dsf"),
         out_dir: dir.path().into(),
         mult: 256,
         container: DsdContainer::Dsf,
     }));
     let id2 = core.submit(JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
         input: testdata("test-stereo-dsd64-1khz.dsf"),
         out_dir: dir.path().into(),
         rate_hz: 88_200,
@@ -124,6 +128,7 @@ fn bad_input_fails_with_a_message() {
     std::fs::write(&bad, b"not a dsf").unwrap();
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
         input: bad,
         out_dir: dir.path().join("o"),
         rate_hz: 88_200,
@@ -146,6 +151,7 @@ fn iso_probe_and_extract() {
     assert_eq!(info.areas[0].tracks.len(), 3);
     let dir = tempfile::tempdir().unwrap();
     let id = core.submit(JobSpec::DiscIso(IsoSpec {
+        existing: Default::default(),
         iso: iso.clone(),
         out_dir: dir.path().into(),
         area: None,
@@ -165,6 +171,7 @@ fn iso_probe_and_extract() {
     }
     // DFF too
     let id = core.submit(JobSpec::DiscIso(IsoSpec {
+        existing: Default::default(),
         iso,
         out_dir: dir.path().join("dff"),
         area: None,
@@ -231,6 +238,7 @@ fn ps3_probe_and_copy_through_the_simulator() {
     assert_eq!(info.areas[0].tracks.len(), 3);
     let dir = tempfile::tempdir().unwrap();
     let id = core.submit(JobSpec::DiscPs3(Ps3Spec {
+        existing: Default::default(),
         host,
         port,
         out_dir: dir.path().into(),
@@ -262,6 +270,7 @@ fn ps3_copy_can_be_cancelled() {
     let (core, _rx) = Core::new();
     let dir = tempfile::tempdir().unwrap();
     let id = core.submit(JobSpec::DiscPs3(Ps3Spec {
+        existing: Default::default(),
         host,
         port,
         out_dir: dir.path().into(),
@@ -296,6 +305,7 @@ fn walk(d: &Path) -> Vec<PathBuf> {
 fn run_convert(format: PcmFormat, bits: u32, rate: u32, dir: &Path) -> PathBuf {
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
         input: testdata("test-stereo-dsd64-440hz.dsf"),
         out_dir: dir.into(),
         rate_hz: rate,
@@ -432,6 +442,7 @@ fn convert_cancel_removes_temp_files_for_flac() {
     let dir = tempfile::tempdir().unwrap();
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
         input: testdata("test-stereo-dsd64-440hz.dsf"),
         out_dir: dir.path().into(),
         rate_hz: 352_800,
@@ -496,6 +507,7 @@ fn alac_24_is_refused_clearly() {
     let dir = tempfile::tempdir().unwrap();
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
         input: testdata("test-stereo-dsd64-440hz.dsf"),
         out_dir: dir.path().into(),
         rate_hz: 88_200,
@@ -568,6 +580,7 @@ fn alac_carries_title_artist_album() {
     let (core, _rx) = Core::new();
     let out = dir.path().join("o");
     let id = core.submit(JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
         input: src,
         out_dir: out,
         rate_hz: 88_200,
@@ -648,6 +661,8 @@ fn upsample_reads_aiff_and_alac_inputs() {
         let out = dir.path().join("up");
         let (core, _rx) = Core::new();
         let id = core.submit(JobSpec::Upsample(UpsampleSpec {
+            // both inputs have the same stem, so the second output is the first one's name: replace it
+            existing: dsd_toolbox_core::Existing::Replace,
             input: src.clone(),
             out_dir: out.clone(),
             mult: 128,
@@ -674,6 +689,7 @@ fn flac_carries_tags_and_cover() {
     let src = tagged_dsf_with(dir.path(), true);
     let (core, _rx) = Core::new();
     let id = core.submit(JobSpec::Convert(ConvertSpec {
+        existing: Default::default(),
         input: src,
         out_dir: dir.path().join("o"),
         rate_hz: 88_200,
@@ -694,4 +710,47 @@ fn flac_carries_tags_and_cover() {
     assert_eq!(pics[0].data, FAKE_JPEG);
     // audio is still intact
     assert!(r.samples().count() > 1000);
+}
+
+#[test]
+fn an_existing_output_is_skipped_replaced_or_kept_as_the_user_chose() {
+    use dsd_toolbox_core::{Existing, Summary};
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _rx) = Core::new();
+    let spec = |existing| ConvertSpec {
+        existing,
+        input: testdata("test-stereo-dsd64-1khz.dsf"),
+        out_dir: dir.path().into(),
+        rate_hz: 88_200,
+        format: PcmFormat::Wav,
+        bits: 24,
+    };
+    let run = |existing| {
+        let id = core.submit(JobSpec::Convert(spec(existing)));
+        assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+        let r = core.results().into_iter().find(|r| r.id == id).unwrap();
+        let s: Summary = serde_json::from_value(r.data.clone().unwrap()).unwrap();
+        (r, s)
+    };
+    let (r, s) = run(Existing::Skip);
+    assert_eq!((s.written, s.skipped, s.replaced), (1, 0, 0));
+    let out = PathBuf::from(&r.output);
+    std::fs::write(&out, b"mine").unwrap();
+    // the check the GUI makes before it asks
+    let chk = core.check_existing(&[JobSpec::Convert(spec(Existing::Skip))]).unwrap();
+    assert_eq!((chk.total, chk.existing), (1, 1));
+    // skip leaves the file alone and says so
+    let (r, s) = run(Existing::Skip);
+    assert_eq!((s.written, s.skipped, s.replaced), (0, 1, 0));
+    assert!(r.outputs.is_empty());
+    assert_eq!(std::fs::read(&out).unwrap(), b"mine");
+    // keep both writes "name (2)" next to it
+    let (r, s) = run(Existing::KeepBoth);
+    assert_eq!((s.written, s.skipped, s.replaced), (1, 0, 0));
+    assert!(r.output.ends_with(" (2).wav"), "{}", r.output);
+    assert_eq!(std::fs::read(&out).unwrap(), b"mine");
+    // replace overwrites it
+    let (_, s) = run(Existing::Replace);
+    assert_eq!((s.written, s.skipped, s.replaced), (0, 0, 1));
+    assert_eq!(&std::fs::read(&out).unwrap()[..4], b"RIFF");
 }

@@ -4,7 +4,7 @@
 use crate::engine::*;
 use std::path::Path;
 
-pub const PAGES: [Page; 5] = [Page::Disc, Page::Convert, Page::Upsample, Page::Results, Page::Measure];
+pub const PAGES: [Page; 5] = [Page::Disc, Page::Convert, Page::Upsample, Page::Measure, Page::Results];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {

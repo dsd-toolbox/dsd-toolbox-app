@@ -24,7 +24,7 @@ pub mod text;
 
 pub use error::{Error, Result};
 pub use event::{Event, Gap};
-pub use extract::{copy, Areas, Container, Options, Report};
+pub use extract::{copy, lookup_areas, Areas, Container, Options, Prefetched, PrefetchedArea, Report};
 pub use info::{read_info, DiscInfo};
 pub use ps3::CancelToken;
 pub use source::{from_spec, DiscSource, IsoSource, Ps3Source, Want};

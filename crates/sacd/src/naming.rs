@@ -118,6 +118,21 @@ pub fn unique_path(path: &Path, seen: &mut HashSet<String>) -> PathBuf {
     p
 }
 
+/// The first of `name (2).ext`, `name (3).ext`, ... that is neither planned nor on disk.
+pub fn unique_on_disk(path: &Path, seen: &mut HashSet<String>) -> PathBuf {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut n = 2;
+    loop {
+        let p = path.with_file_name(format!("{stem} ({n}){ext}"));
+        if !p.exists() && !seen.contains(&name_key(&p)) {
+            seen.insert(name_key(&p));
+            return p;
+        }
+        n += 1;
+    }
+}
+
 /// Python `str.format_map` for the template syntax pysacd documents: `{name}`, `{name:02d}`,
 /// `{name:>8}`, `{{` and `}}`. A missing field is blank.
 pub fn format_template(tpl: &str, values: &Values) -> String {

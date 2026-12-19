@@ -220,7 +220,7 @@ impl Core {
                     rec.job.spec.out_dir().display().to_string()
                 },
                 outputs,
-                out_dir: out_dir_of(&rec.job.spec, &out.outputs),
+                out_dir: out_dir_of(&rec.job.spec, &out.outputs, out.data.as_ref()),
                 duration_ms: dur,
                 outcome,
                 detail: out.detail,
@@ -334,6 +334,51 @@ impl Core {
         engine::iso::probe(path).map_err(|e| e.to_string())
     }
 
+    /// Starts the MusicBrainz lookup of a loaded ISO on a background thread; `Event::Lookup` tells how it goes.
+    /// The copy of this disc uses the result. Calling it again for the same disc changes nothing.
+    pub fn lookup_iso(&self, path: &Path) {
+        self.start_lookup(engine::lookup::Source::Iso(path.to_path_buf()));
+    }
+
+    /// The same for a disc in a PS3.
+    pub fn lookup_ps3(&self, host: &str, port: u16) {
+        self.start_lookup(engine::lookup::Source::Ps3(host.to_string(), port));
+    }
+
+    fn start_lookup(&self, source: engine::lookup::Source) {
+        let core = self.clone();
+        engine::lookup::start(source, move |i| core.emit(Event::Lookup(i)));
+    }
+
+    /// Ignores the lookup of a disc (the user turned it off).
+    pub fn lookup_cancel(&self, key: &str) {
+        engine::lookup::cancel(key);
+    }
+
+    /// How many of the files the jobs would write are there already. Waits for a running lookup of a disc,
+    /// since the lookup decides the names.
+    pub fn check_existing(&self, specs: &[JobSpec]) -> Result<ExistingCheck, String> {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for s in specs {
+            match s {
+                JobSpec::Convert(c) => paths.push(engine::convert::output_path(c)),
+                JobSpec::Upsample(u) => paths.push(engine::upsample::output_path(u)),
+                JobSpec::DiscIso(i) => paths.extend(engine::iso::plan(i).map_err(|e| e.to_string())?),
+                JobSpec::DiscPs3(p) => paths.extend(engine::ps3::plan(p).map_err(|e| e.to_string())?),
+                _ => {}
+            }
+        }
+        Ok(ExistingCheck {
+            total: paths.len(),
+            existing: paths.iter().filter(|p| p.exists()).count(),
+            folder: paths
+                .first()
+                .and_then(|p| p.parent())
+                .map(|d| d.display().to_string())
+                .unwrap_or_default(),
+        })
+    }
+
     /// Whether the PS3 backend is usable and whether `host:port` answers.
     pub fn ps3_status(&self, host: &str, port: u16) -> Ps3Status {
         let tool = self.inner.ps3.status();
@@ -371,7 +416,14 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_else(|| p.display().to_string())
 }
 
-fn out_dir_of(spec: &JobSpec, outputs: &[PathBuf]) -> String {
+fn out_dir_of(spec: &JobSpec, outputs: &[PathBuf], data: Option<&serde_json::Value>) -> String {
+    if let Some(f) = data
+        .and_then(|d| d.get("folder"))
+        .and_then(|f| f.as_str())
+        .filter(|f| !f.is_empty())
+    {
+        return f.to_string();
+    }
     match outputs.first().and_then(|p| p.parent()) {
         Some(d) if matches!(spec, JobSpec::Convert(_) | JobSpec::Upsample(_)) => d.display().to_string(),
         _ => spec.out_dir().display().to_string(),

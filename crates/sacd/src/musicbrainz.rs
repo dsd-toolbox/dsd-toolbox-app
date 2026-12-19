@@ -225,7 +225,7 @@ fn absolute(base: &str, next: &str) -> String {
 
 impl Fetch for Live {
     fn get(&self, url: &str, o: &GetOptions<'_>) -> Result<Vec<u8>, MbError> {
-        const RETRIES: u32 = 5;
+        const RETRIES: u32 = 7; // a busy service (503) is waited out: 2+4+8+16+32+64 s
         for attempt in 0..RETRIES {
             throttle(url);
             match self.once(url, o) {

@@ -71,7 +71,7 @@ try:
     keys("3")
     keys("s")
     check("upsample reaches Done", wait_for(r"✓ Done"))
-    keys("4")
+    keys("5")
     s = screen()
     check("Results lists both jobs", "88.2 kHz" in s and "DSD128" in s)
     keys("1", "i", "/")

@@ -88,6 +88,40 @@ pub fn barcode_of(toc: &Toc) -> Option<String> {
     (digits && (12..=14).contains(&s.len()) && !s.chars().all(|c| c == '0')).then_some(s)
 }
 
+fn norm(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+/// Some masterings store the album title and the album artist the wrong way round (the White Stripes'
+/// "Elephant" SACD has title "The White Stripes" and artist "Elephant"). When the album artist matches no
+/// track artist, and the album title is the artist all tracks share, the two are swapped back. Returns the
+/// album, the album artist and whether it swapped.
+pub fn unswap(album: Option<String>, artist: Option<String>, track_artists: &[Option<String>]) -> (Option<String>, Option<String>, bool) {
+    let performers: Vec<String> = track_artists.iter().flatten().map(|s| norm(s)).filter(|s| !s.is_empty()).collect();
+    let common = match performers.first() {
+        Some(f) if performers.iter().all(|p| p == f) => f.clone(),
+        _ => return (album, artist, false),
+    };
+    let (Some(al), Some(ar)) = (album.as_deref(), artist.as_deref()) else {
+        return (album, artist, false);
+    };
+    if !norm(ar).is_empty() && norm(ar) != common && norm(al) == common {
+        return (artist, album, true);
+    }
+    (album, artist, false)
+}
+
+/// The album title and album artist of the disc text (album text first, then the disc text), swapped
+/// back when the mastering had them reversed; the flag says whether it did.
+pub fn album_and_artist(toc: &Toc, area: &Area) -> (Option<String>, Option<String>, bool) {
+    let text = &toc.master.text;
+    let nonempty = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(str::to_owned);
+    let album = nonempty(text.album_title.as_deref()).or_else(|| nonempty(text.disc_title.as_deref()));
+    let artist = nonempty(text.album_artist.as_deref()).or_else(|| nonempty(text.disc_artist.as_deref()));
+    let performers: Vec<Option<String>> = area.tracks.iter().map(|t| t.text.performer.clone()).collect();
+    unswap(album, artist, &performers)
+}
+
 /// Tags from the disc's own TOC text for one track (pysacd `base_tags`). `encoder` is the
 /// value of the ENCODER tag.
 pub fn base_tags(toc: &Toc, area: &Area, track: &Track, encoder: &str) -> Tags {
@@ -95,8 +129,7 @@ pub fn base_tags(toc: &Toc, area: &Area, track: &Track, encoder: &str) -> Tags {
     let text = &m.text;
     let mut t = Tags::default();
     let nonempty = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(str::to_owned);
-    let album = nonempty(text.album_title.as_deref()).or_else(|| nonempty(text.disc_title.as_deref()));
-    let albumartist = nonempty(text.album_artist.as_deref()).or_else(|| nonempty(text.disc_artist.as_deref()));
+    let (album, albumartist, _) = album_and_artist(toc, area);
     t.put("ALBUM", album);
     t.put("ALBUMARTIST", albumartist.clone());
     let title = nonempty(track.text.title.as_deref());
@@ -146,4 +179,50 @@ pub fn base_tags(toc: &Toc, area: &Area, track: &Track, encoder: &str) -> Tags {
     t.put("MEDIA", [if m.hybrid() { "Hybrid SACD" } else { "SACD" }]);
     t.put("ENCODER", [encoder]);
     t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn performers(n: usize, who: &str) -> Vec<Option<String>> {
+        vec![Some(who.to_string()); n]
+    }
+
+    #[test]
+    fn the_elephant_disc_text_is_swapped_back() {
+        // Master_Text of the 2023 Acoustic Sounds "Elephant" SACD: album_title and album_artist reversed
+        let (album, artist, swapped) = unswap(
+            Some("The White Stripes".into()),
+            Some("Elephant".into()),
+            &performers(14, "The White Stripes"),
+        );
+        assert!(swapped);
+        assert_eq!(album.as_deref(), Some("Elephant"));
+        assert_eq!(artist.as_deref(), Some("The White Stripes"));
+    }
+
+    #[test]
+    fn a_correct_disc_is_left_alone() {
+        let (album, artist, swapped) = unswap(
+            Some("Elephant".into()),
+            Some("The White Stripes".into()),
+            &performers(14, "The White Stripes"),
+        );
+        assert!(!swapped);
+        assert_eq!((album.as_deref(), artist.as_deref()), (Some("Elephant"), Some("The White Stripes")));
+    }
+
+    #[test]
+    fn a_self_titled_disc_and_a_mixed_artist_disc_are_left_alone() {
+        let (a, b, s) = unswap(Some("Blur".into()), Some("Blur".into()), &performers(3, "Blur"));
+        assert!(!s && a.as_deref() == Some("Blur") && b.as_deref() == Some("Blur"));
+        // tracks by different artists: no common artist, nothing to go on
+        let mixed = vec![Some("A".to_string()), Some("B".to_string())];
+        let (a, b, s) = unswap(Some("A".into()), Some("Compilation".into()), &mixed);
+        assert!(!s && a.as_deref() == Some("A") && b.as_deref() == Some("Compilation"));
+        // no track artists at all
+        let (_, _, s) = unswap(Some("X".into()), Some("Y".into()), &[None, None]);
+        assert!(!s);
+    }
 }
