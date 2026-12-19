@@ -232,6 +232,8 @@ fn draw_status(f: &mut Frame, app: &App, th: &Th, area: Rect) {
         ],
         (_, Focus::Main) => match app.model.page {
             Page::Disc => vec![
+                (ud, "field"),
+                ("Enter", "choose"),
                 ("t", "source"),
                 ("i/e", "ISO/PS3"),
                 ("c", "connect"),
@@ -430,6 +432,14 @@ fn kv<'a>(th: &Th, k: &'a str, v: Span<'a>) -> Line<'a> {
 
 fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
     let d = &app.model.disc;
+    // the focused row's label is highlighted, with a pointer, so Enter's target is visible
+    let lab = |row: DiscRow, text: &'static str| -> Span<'static> {
+        if d.row == row {
+            Span::styled(format!("{}{}", th.g("▸", ">"), text), th.sel())
+        } else {
+            Span::styled(format!(" {}", text), th.dim())
+        }
+    };
     let tab = |on: bool, s: &'static str| {
         if on {
             Span::styled(format!(" {} ", s), th.sel())
@@ -449,13 +459,13 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
     let w = area.width as usize;
     if !d.ps3 {
         head.push(Line::from(vec![
-            Span::styled("ISO     ", th.dim()),
+            lab(DiscRow::Source, "ISO     "),
             Span::raw(if d.iso.is_empty() {
                 "No ISO chosen".to_string()
             } else {
                 trunc(th, &d.iso, w.saturating_sub(24))
             }),
-            Span::styled("   (i) browse", th.dim()),
+            Span::styled("   (Enter or i) browse", th.dim()),
         ]));
         head.push(Line::from(if d.connecting.is_some() {
             vec![Span::styled("Reading the disc...", th.accent())]
@@ -464,7 +474,7 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         }));
     } else {
         head.push(Line::from(vec![
-            Span::styled("Address ", th.dim()),
+            lab(DiscRow::Source, "Address "),
             Span::raw(if d.host.is_empty() {
                 "(not set)".to_string()
             } else {
@@ -556,18 +566,24 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         app.model.out_dir.clone()
     };
     let area_txt = match d.area_name() {
-        Some(a) if d.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0) > 1 => format!("Area {}  (a)   ", pick(th, a)),
+        Some(a) if d.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0) > 1 => {
+            format!(
+                "{}Area {}  (a)   ",
+                if d.row == DiscRow::Area { th.g("▸", ">") } else { "" },
+                pick(th, a)
+            )
+        }
         _ => String::new(),
     };
     let mut foot = vec![
         Line::from(vec![
-            Span::styled("Output  ", th.dim()),
+            lab(DiscRow::Output, "Output  "),
             Span::raw(trunc(th, &od, w.saturating_sub(12))),
             Span::styled("   (o)", th.dim()),
         ]),
         Line::from(
             vec![
-                Span::styled("Format  ", th.dim()),
+                lab(DiscRow::Format, "Format  "),
                 Span::styled(
                     pick(th, app.model.formats().get(d.fmt).map(|s| s.as_str()).unwrap_or("")),
                     th.bold(),
@@ -575,8 +591,16 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
                 Span::styled("  (f)    ", th.dim()),
             ]
             .into_iter()
-            .chain(std::iter::once(Span::styled(area_txt, th.dim())))
-            .chain(btn(th, "Enter", "Copy", visible && d.copy.is_none()))
+            .chain(std::iter::once(Span::styled(
+                area_txt,
+                if d.row == DiscRow::Area { th.sel() } else { th.dim() },
+            )))
+            .chain(std::iter::once(if d.row == DiscRow::Copy {
+                Span::styled(th.g("▸", ">").to_string(), th.sel())
+            } else {
+                Span::raw(" ")
+            }))
+            .chain(btn(th, "y", "Copy", visible && d.copy.is_none()))
             .chain(btn(th, "x", "Cancel", d.copy.is_some()))
             .collect::<Vec<_>>(),
         ),

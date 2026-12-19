@@ -226,15 +226,44 @@ impl App {
                 }
             }
             KeyCode::Left | KeyCode::Char('h') | KeyCode::Esc => self.focus = Focus::Nav,
-            KeyCode::Enter | KeyCode::Char('y') => {
-                if self.model.disc.info.is_some() {
-                    self.model.start_copy();
-                } else {
-                    self.say("Choose an ISO or connect to a PS3 first");
+            KeyCode::Up | KeyCode::Char('k') => self.model.disc.move_row(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.model.disc.move_row(1),
+            // Enter acts on the focused row: a file chooser on ISO and Output, the next choice on Format
+            // and Area, the copy itself on Copy
+            KeyCode::Enter => match self.model.disc.row {
+                DiscRow::Source if ps3 => {
+                    let d = &self.model.disc;
+                    self.overlay = Overlay::Ps3(Ps3Edit {
+                        host: LineEdit::new(d.host.clone()),
+                        port: LineEdit::new(d.port.clone()),
+                        field: 0,
+                    });
                 }
-            }
+                DiscRow::Source => self.open_browser(Purpose::Iso),
+                DiscRow::Output => self.open_browser(Purpose::OutDir),
+                DiscRow::Format => {
+                    let n = self.model.formats().len();
+                    self.model.disc.fmt = (self.model.disc.fmt + 1) % n;
+                }
+                DiscRow::Area => {
+                    let n = self.model.disc.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0);
+                    if n > 1 {
+                        self.model.disc.area = (self.model.disc.area + 1) % n;
+                    }
+                }
+                DiscRow::Copy => self.copy_or_hint(),
+            },
+            KeyCode::Char('y') => self.copy_or_hint(),
             KeyCode::Char('x') => self.model.cancel_copy(),
             _ => {}
+        }
+    }
+
+    fn copy_or_hint(&mut self) {
+        if self.model.disc.info.is_some() {
+            self.model.start_copy();
+        } else {
+            self.say("Choose an ISO or connect to a PS3 first");
         }
     }
 

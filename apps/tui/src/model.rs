@@ -185,9 +185,38 @@ pub struct Disc {
     pub copy_ms: u64,
     pub copied: Option<String>,
     pub err: Option<String>,
+    /// The focused row on the page: Source (ISO or PS3), Output, Format, Area, Copy. Up and Down move it;
+    /// Enter acts on it.
+    pub row: DiscRow,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DiscRow {
+    Source,
+    Output,
+    Format,
+    Area,
+    Copy,
 }
 
 impl Disc {
+    /// The rows that are shown now, in order (Area only for a disc with more than one area).
+    pub fn rows(&self) -> Vec<DiscRow> {
+        let mut r = vec![DiscRow::Source, DiscRow::Output, DiscRow::Format];
+        if self.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0) > 1 {
+            r.push(DiscRow::Area);
+        }
+        r.push(DiscRow::Copy);
+        r
+    }
+    /// Moves the focus by `d` rows, stopping at the ends.
+    pub fn move_row(&mut self, d: i32) {
+        let rows = self.rows();
+        let i = rows.iter().position(|r| *r == self.row).unwrap_or(0) as i32;
+        let j = (i + d).clamp(0, rows.len() as i32 - 1) as usize;
+        self.row = rows[j];
+    }
+
     pub fn area_name(&self) -> Option<&str> {
         self.info.as_ref().and_then(|i| i.area_names.get(self.area)).map(|s| s.as_str())
     }
@@ -259,6 +288,7 @@ impl Model {
                 copy_ms: 0,
                 copied: None,
                 err: None,
+                row: DiscRow::Source,
             },
             notice: None,
             formats_iso: engine.disc_formats(false),
@@ -493,7 +523,9 @@ impl Model {
             match fin {
                 Ok(Outcome::Disc(d)) => {
                     self.disc.area = 0;
-                    self.disc.info = Some(d)
+                    self.disc.info = Some(d);
+                    // the disc is listed: the next Enter copies
+                    self.disc.row = DiscRow::Copy;
                 }
                 Ok(_) => {}
                 Err(e) => {
