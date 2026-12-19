@@ -26,7 +26,14 @@ impl CoreEngine {
     pub fn new() -> Self {
         let (core, rx) = c::Core::new();
         let (probe_tx, probe_rx) = channel();
-        CoreEngine { core, rx, probe_tx, probe_rx, probes: HashSet::new(), next_probe: PROBE_BASE }
+        CoreEngine {
+            core,
+            rx,
+            probe_tx,
+            probe_rx,
+            probes: HashSet::new(),
+            next_probe: PROBE_BASE,
+        }
     }
 }
 
@@ -51,20 +58,44 @@ pub fn map_disc(d: c::DiscInfo) -> DiscInfo {
         names.push(n.to_string());
         desc.push(format!("{} {} ch", n, a.channels));
         for t in &a.tracks {
-            tracks.push(TrackInfo { no: t.number, title: t.title.clone(), area: n.to_string(), len: mmss(t.seconds) });
+            tracks.push(TrackInfo {
+                no: t.number,
+                title: t.title.clone(),
+                area: n.to_string(),
+                len: mmss(t.seconds),
+            });
         }
     }
-    DiscInfo { title: d.title, areas: format!("{} ({})", names.len(), desc.join(", ")), area_names: names, tracks, note: String::new() }
+    DiscInfo {
+        title: d.title,
+        areas: format!("{} ({})", names.len(), desc.join(", ")),
+        area_names: names,
+        tracks,
+        note: String::new(),
+    }
 }
 
 impl Engine for CoreEngine {
     fn submit(&mut self, job: Job) -> JobId {
         let spec = match job {
-            Job::Convert { input, out_dir, preset } => c::JobSpec::Convert(c::ConvertSpec { input: input.into(), out_dir: out_dir.into(), rate_hz: RATES[preset.min(RATES.len() - 1)] }),
+            Job::Convert { input, out_dir, preset } => c::JobSpec::Convert(c::ConvertSpec {
+                input: input.into(),
+                out_dir: out_dir.into(),
+                rate_hz: RATES[preset.min(RATES.len() - 1)],
+            }),
             Job::Upsample { input, out_dir, preset } => {
                 let mult = MULTS[(preset % MULTS.len()).min(MULTS.len() - 1)];
-                let container = if preset >= MULTS.len() { c::DsdContainer::Dff } else { c::DsdContainer::Dsf };
-                c::JobSpec::Upsample(c::UpsampleSpec { input: input.into(), out_dir: out_dir.into(), mult, container })
+                let container = if preset >= MULTS.len() {
+                    c::DsdContainer::Dff
+                } else {
+                    c::DsdContainer::Dsf
+                };
+                c::JobSpec::Upsample(c::UpsampleSpec {
+                    input: input.into(),
+                    out_dir: out_dir.into(),
+                    mult,
+                    container,
+                })
             }
             Job::DiscProbe(src) => {
                 self.next_probe += 1;
@@ -81,7 +112,13 @@ impl Engine for CoreEngine {
                             } else if !st.tool.installed {
                                 Err(st.tool.problem)
                             } else {
-                                Ok(DiscInfo { title: format!("PS3 at {}:{}", host, port), area_names: vec![], areas: String::new(), tracks: vec![], note: st.message })
+                                Ok(DiscInfo {
+                                    title: format!("PS3 at {}:{}", host, port),
+                                    area_names: vec![],
+                                    areas: String::new(),
+                                    tracks: vec![],
+                                    note: st.message,
+                                })
                             }
                         }
                     };
@@ -89,7 +126,12 @@ impl Engine for CoreEngine {
                 });
                 return id;
             }
-            Job::DiscCopy { source, out_dir, format, area } => {
+            Job::DiscCopy {
+                source,
+                out_dir,
+                format,
+                area,
+            } => {
                 let area = match area {
                     1 => Some(c::AreaChoice::Multichannel),
                     _ => Some(c::AreaChoice::Stereo),
@@ -120,7 +162,11 @@ impl Engine for CoreEngine {
                 let name = self.converters().get(converter).cloned().unwrap_or_default();
                 c::JobSpec::Measure(c::MeasureSpec {
                     converter: name,
-                    profile: if profile == 1 { c::MeasureProfile::Full } else { c::MeasureProfile::Quick },
+                    profile: if profile == 1 {
+                        c::MeasureProfile::Full
+                    } else {
+                        c::MeasureProfile::Quick
+                    },
                     out_dir: c::default_output_dir(),
                 })
             }
@@ -176,17 +222,31 @@ impl Engine for CoreEngine {
         v
     }
     fn disc_formats(&self, ps3: bool) -> Vec<String> {
-        if ps3 { vec!["DSF".into(), "FLAC".into(), "WAV".into()] } else { vec!["DSF".into(), "DFF".into()] }
+        if ps3 {
+            vec!["DSF".into(), "FLAC".into(), "WAV".into()]
+        } else {
+            vec!["DSF".into(), "DFF".into()]
+        }
     }
     fn profiles(&self) -> Vec<String> {
         vec!["Quick check".into(), "Full analysis".into()]
     }
     fn converters(&self) -> Vec<String> {
-        self.core.measure_status().converters.into_iter().filter(|c| c.available).map(|c| c.name).collect()
+        self.core
+            .measure_status()
+            .converters
+            .into_iter()
+            .filter(|c| c.available)
+            .map(|c| c.name)
+            .collect()
     }
     fn measure_note(&self) -> Option<String> {
         let s = self.core.measure_status();
-        if s.tool.installed { None } else { Some(s.tool.problem) }
+        if s.tool.installed {
+            None
+        } else {
+            Some(s.tool.problem)
+        }
     }
     fn is_real(&self) -> bool {
         true

@@ -91,7 +91,13 @@ pub fn run(spec: &IsoSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     let toc = disc.toc().clone();
     let slot = match spec.area {
         Some(a) => slot_of(a),
-        None => toc.areas.iter().map(|a| a.slot).find(|s| *s == Slot::TwoChannel).or_else(|| toc.areas.first().map(|a| a.slot)).ok_or_else(|| EngineError::failed("the disc has no audio area"))?,
+        None => toc
+            .areas
+            .iter()
+            .map(|a| a.slot)
+            .find(|s| *s == Slot::TwoChannel)
+            .or_else(|| toc.areas.first().map(|a| a.slot))
+            .ok_or_else(|| EngineError::failed("the disc has no audio area"))?,
     };
     let area = toc.area(slot).ok_or_else(|| EngineError::failed("the disc has no such area"))?;
     let numbers: Vec<u32> = if spec.tracks.is_empty() {
@@ -119,7 +125,9 @@ pub fn run(spec: &IsoSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     let mut total: u64 = 0;
     for &n in &numbers {
         let (first, end) = disc.track_range_with_pause(slot, n).map_err(EngineError::failed)?;
-        let layout = disc.output_layout(slot, first, end, format, &opts).map_err(|e| EngineError::failed(format!("track {n}: {e}")))?;
+        let layout = disc
+            .output_layout(slot, first, end, format, &opts)
+            .map_err(|e| EngineError::failed(format!("track {n}: {e}")))?;
         total += layout.size();
         plans.push((n, first, end, layout));
     }
@@ -128,9 +136,18 @@ pub fn run(spec: &IsoSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     let mut buf = vec![0u8; BUFFER];
     let mut cursor: Option<TrackAudioCursor> = None;
     let count = plans.len();
-    for (_idx, (n, first, end, layout)) in plans.into_iter().enumerate() {
-        let title = area.tracks.iter().find(|t| u32::from(t.number) == n).and_then(|t| t.text.title.as_deref().map(clean)).unwrap_or_default();
-        let fname = if title.is_empty() { format!("{n:02}.{ext}") } else { format!("{n:02} {}.{ext}", sanitize(&title)) };
+    for (n, first, end, layout) in plans {
+        let title = area
+            .tracks
+            .iter()
+            .find(|t| u32::from(t.number) == n)
+            .and_then(|t| t.text.title.as_deref().map(clean))
+            .unwrap_or_default();
+        let fname = if title.is_empty() {
+            format!("{n:02}.{ext}")
+        } else {
+            format!("{n:02} {}.{ext}", sanitize(&title))
+        };
         let path = dir.join(&fname);
         let part = dir.join(format!("{fname}.part"));
         let c = match cursor.take() {
@@ -138,7 +155,10 @@ pub fn run(spec: &IsoSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
             None => disc.audio_cursor(slot, FrameSpan::Range(first, end), CursorOptions::new()),
         }
         .map_err(EngineError::failed)?;
-        let mut source = Window { frames: disc.read_track_audio(c), kept: VecDeque::new() };
+        let mut source = Window {
+            frames: disc.read_track_audio(c),
+            kept: VecDeque::new(),
+        };
         let mut file = File::create(&part).map_err(EngineError::failed)?;
         let mut offset = 0u64;
         let msg = format!("Track {n} of {count}: {fname}");
@@ -175,5 +195,13 @@ pub fn run(spec: &IsoSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         outputs.push(path);
     }
     ctx.progress(100.0, "Done");
-    Ok(EngineOutput { detail: format!("{} track(s) from {} area, {} MB", outputs.len(), if slot == Slot::TwoChannel { "stereo" } else { "multichannel" }, done_bytes / 1_000_000), outputs })
+    Ok(EngineOutput {
+        detail: format!(
+            "{} track(s) from {} area, {} MB",
+            outputs.len(),
+            if slot == Slot::TwoChannel { "stereo" } else { "multichannel" },
+            done_bytes / 1_000_000
+        ),
+        outputs,
+    })
 }

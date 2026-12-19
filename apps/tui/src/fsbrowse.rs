@@ -49,7 +49,11 @@ pub fn list(dir: &Path, f: Filter) -> Vec<Entry> {
     }
     dirs.sort_by_key(|e| e.name.to_lowercase());
     files.sort_by_key(|e| e.name.to_lowercase());
-    let mut out = vec![Entry { name: "..".into(), is_dir: true, size: 0 }];
+    let mut out = vec![Entry {
+        name: "..".into(),
+        is_dir: true,
+        size: 0,
+    }];
     out.extend(dirs);
     out.extend(files);
     out
@@ -71,8 +75,15 @@ pub fn complete(input: &str, f: Filter) -> String {
         Some(i) => (&input[..=i], &input[i + 1..]),
         None => ("", input),
     };
-    let dir = if dir_part.is_empty() { PathBuf::from(".") } else { expand(dir_part) };
-    let cands: Vec<Entry> = list(&dir, f).into_iter().filter(|e| e.name != ".." && e.name.starts_with(prefix)).collect();
+    let dir = if dir_part.is_empty() {
+        PathBuf::from(".")
+    } else {
+        expand(dir_part)
+    };
+    let cands: Vec<Entry> = list(&dir, f)
+        .into_iter()
+        .filter(|e| e.name != ".." && e.name.starts_with(prefix))
+        .collect();
     match cands.len() {
         0 => input.to_string(),
         1 => format!("{}{}{}", dir_part, cands[0].name, if cands[0].is_dir { "/" } else { "" }),

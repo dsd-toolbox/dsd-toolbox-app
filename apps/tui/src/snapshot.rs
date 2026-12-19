@@ -67,13 +67,21 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     if let Some(f) = files.first().and_then(|f| std::path::Path::new(f).parent()) {
         std::env::set_var("DSD_TUI_START", f);
     }
-    let engine: Box<dyn crate::engine::Engine> = if demo { Box::new(crate::engine::FakeEngine::new()) } else { Box::new(crate::core_engine::CoreEngine::new()) };
+    let engine: Box<dyn crate::engine::Engine> = if demo {
+        Box::new(crate::engine::FakeEngine::new())
+    } else {
+        Box::new(crate::core_engine::CoreEngine::new())
+    };
     let mut app = crate::build_app(engine, &files, ascii);
-    app.model.out_dir = std::env::var("DSD_TUI_OUT").unwrap_or_else(|_| format!("{}/dsd-toolbox-tui-shots", std::env::temp_dir().display()));
+    app.model.out_dir =
+        std::env::var("DSD_TUI_OUT").unwrap_or_else(|_| format!("{}/dsd-toolbox-tui-shots", std::env::temp_dir().display()));
     let out = |name: &str, w: u16, h: u16, app: &mut App| -> std::io::Result<()> {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| ui::draw(f, app)).unwrap();
-        std::fs::write(format!("{}/{}-{}x{}{}.txt", dir, name, w, h, if ascii { "-ascii" } else { "" }), text(&t))
+        std::fs::write(
+            format!("{}/{}-{}x{}{}.txt", dir, name, w, h, if ascii { "-ascii" } else { "" }),
+            text(&t),
+        )
     };
     // Copy a disc
     out("1-disc-empty", 100, 30, &mut app)?;
@@ -253,7 +261,12 @@ mod tests {
             let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
             t.draw(|f| ui::draw(f, &mut app)).unwrap();
             let s = text(&t);
-            assert!(s.is_ascii(), "page {} has non-ASCII:\n{}", page, s.lines().find(|l| !l.is_ascii()).unwrap_or(""));
+            assert!(
+                s.is_ascii(),
+                "page {} has non-ASCII:\n{}",
+                page,
+                s.lines().find(|l| !l.is_ascii()).unwrap_or("")
+            );
             if page == "?" {
                 k(&mut app, "x");
             }
@@ -332,7 +345,12 @@ mod tests {
             }
             last = p;
         }
-        assert_eq!(app.model.upsample.files[0].state, State::Done, "{:?}", app.model.upsample.files[0].err);
+        assert_eq!(
+            app.model.upsample.files[0].state,
+            State::Done,
+            "{:?}",
+            app.model.upsample.files[0].err
+        );
         assert!(seen.len() >= 3, "only {} intermediate values", seen.len());
         let _ = std::fs::remove_dir_all(&out);
     }
@@ -355,7 +373,9 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(600));
         app.tick(600);
         // no partial output left behind
-        let left: Vec<_> = std::fs::read_dir(&out).map(|r| r.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
+        let left: Vec<_> = std::fs::read_dir(&out)
+            .map(|r| r.flatten().map(|e| e.file_name()).collect())
+            .unwrap_or_default();
         assert!(left.is_empty(), "left behind: {:?}", left);
         k(&mut app, "r");
         assert_eq!(app.model.upsample.files[0].state, State::Queued);
@@ -391,7 +411,11 @@ mod tests {
         assert!(app.model.measure_note.as_deref().unwrap_or("").contains("later beta"));
         k(&mut app, "5r");
         app.tick(1);
-        assert!(app.toast.as_ref().map(|t| t.0.contains("later beta")).unwrap_or(false), "{:?}", app.toast);
+        assert!(
+            app.toast.as_ref().map(|t| t.0.contains("later beta")).unwrap_or(false),
+            "{:?}",
+            app.toast
+        );
         let _ = std::fs::remove_dir_all(&out);
     }
 

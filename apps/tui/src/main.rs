@@ -14,7 +14,9 @@ use ratatui::crossterm::execute;
 use std::time::{Duration, Instant};
 
 pub fn default_out() -> String {
-    std::env::var("HOME").map(|h| format!("{}/Music/DSD Toolbox", h)).unwrap_or_default()
+    std::env::var("HOME")
+        .map(|h| format!("{}/Music/DSD Toolbox", h))
+        .unwrap_or_default()
 }
 
 /// True when the locale does not promise UTF-8 (LC_ALL, then LC_CTYPE, then LANG; none set means C).
@@ -70,7 +72,11 @@ fn main() -> std::io::Result<()> {
     let mut take = |flag: &str| -> Option<String> {
         let i = args.iter().position(|a| a == flag)?;
         args.remove(i);
-        if i < args.len() { Some(args.remove(i)) } else { None }
+        if i < args.len() {
+            Some(args.remove(i))
+        } else {
+            None
+        }
     };
     let dump = take("--dump");
     let out = take("--out");
@@ -102,7 +108,11 @@ fn run(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()
             term.draw(|f| ui::draw(f, app))?;
             dirty = false;
         }
-        let wait = if app.model.busy() { Duration::from_millis(50) } else { Duration::from_millis(250) };
+        let wait = if app.model.busy() {
+            Duration::from_millis(50)
+        } else {
+            Duration::from_millis(250)
+        };
         if event::poll(wait)? {
             match event::read()? {
                 Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),

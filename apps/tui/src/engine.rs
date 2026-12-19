@@ -41,11 +41,27 @@ pub struct MeasureResult {
 
 #[derive(Clone, Debug)]
 pub enum Job {
-    Convert { input: String, out_dir: String, preset: usize },
-    Upsample { input: String, out_dir: String, preset: usize },
+    Convert {
+        input: String,
+        out_dir: String,
+        preset: usize,
+    },
+    Upsample {
+        input: String,
+        out_dir: String,
+        preset: usize,
+    },
     DiscProbe(DiscSource),
-    DiscCopy { source: DiscSource, out_dir: String, format: usize, area: usize },
-    Measure { converter: usize, profile: usize },
+    DiscCopy {
+        source: DiscSource,
+        out_dir: String,
+        format: usize,
+        area: usize,
+    },
+    Measure {
+        converter: usize,
+        profile: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -102,7 +118,12 @@ impl FakeEngine {
 }
 
 pub fn fake_disc() -> DiscInfo {
-    let t = |no: u32, title: &str, area: &str, len: &str| TrackInfo { no, title: title.into(), area: area.into(), len: len.into() };
+    let t = |no: u32, title: &str, area: &str, len: &str| TrackInfo {
+        no,
+        title: title.into(),
+        area: area.into(),
+        len: len.into(),
+    };
     DiscInfo {
         title: "Example Quartet: Test Album (demo disc)".into(),
         area_names: vec!["Stereo".into(), "Multichannel".into()],
@@ -125,7 +146,9 @@ impl Engine for FakeEngine {
     fn submit(&mut self, job: Job) -> JobId {
         self.next += 1;
         let total = match &job {
-            Job::Convert { input, .. } | Job::Upsample { input, .. } => (std::fs::metadata(input).map(|m| m.len()).unwrap_or(2_800_000) / 600).max(2500),
+            Job::Convert { input, .. } | Job::Upsample { input, .. } => {
+                (std::fs::metadata(input).map(|m| m.len()).unwrap_or(2_800_000) / 600).max(2500)
+            }
             Job::DiscProbe(_) => 900,
             Job::DiscCopy { .. } => 8000,
             Job::Measure { .. } => 10_000,
@@ -149,7 +172,10 @@ impl Engine for FakeEngine {
             if pct >= 100.0 {
                 let o = match &j.job {
                     Job::Convert { input, out_dir, .. } | Job::Upsample { input, out_dir, .. } => {
-                        let n = std::path::Path::new(input).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                        let n = std::path::Path::new(input)
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default();
                         Outcome::File(format!("{}/{}.out", out_dir, n))
                     }
                     Job::DiscProbe(_) => Outcome::Disc(fake_disc()),
@@ -175,7 +201,11 @@ impl Engine for FakeEngine {
         out
     }
     fn convert_presets(&self) -> Vec<String> {
-        vec!["WAV 24-bit / 88.2 kHz".into(), "FLAC 24-bit / 176.4 kHz".into(), "WAV 24-bit / 44.1 kHz".into()]
+        vec![
+            "WAV 24-bit / 88.2 kHz".into(),
+            "FLAC 24-bit / 176.4 kHz".into(),
+            "WAV 24-bit / 44.1 kHz".into(),
+        ]
     }
     fn upsample_presets(&self) -> Vec<String> {
         vec!["DSD128".into(), "DSD256".into()]

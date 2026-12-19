@@ -7,14 +7,22 @@ fn testdata(n: &str) -> PathBuf {
 }
 const T: Duration = Duration::from_secs(300);
 
-fn u32le(b: &[u8], o: usize) -> u32 { u32::from_le_bytes(b[o..o + 4].try_into().unwrap()) }
-fn u16le(b: &[u8], o: usize) -> u16 { u16::from_le_bytes(b[o..o + 2].try_into().unwrap()) }
+fn u32le(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+fn u16le(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes(b[o..o + 2].try_into().unwrap())
+}
 
 #[test]
 fn convert_makes_a_valid_wav() {
     let dir = tempfile::tempdir().unwrap();
     let (core, rx) = Core::new();
-    let id = core.submit(JobSpec::Convert(ConvertSpec { input: testdata("test-stereo-dsd64-1khz.dsf"), out_dir: dir.path().into(), rate_hz: 88_200 }));
+    let id = core.submit(JobSpec::Convert(ConvertSpec {
+        input: testdata("test-stereo-dsd64-1khz.dsf"),
+        out_dir: dir.path().into(),
+        rate_hz: 88_200,
+    }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);
     let res = core.results();
@@ -30,8 +38,15 @@ fn convert_makes_a_valid_wav() {
     while o + 8 <= b.len() {
         let sz = u32le(&b, o + 4) as usize;
         match &b[o..o + 4] {
-            b"fmt " => { ch = u16le(&b, o + 10); rate = u32le(&b, o + 12); bits = u16le(&b, o + 22); }
-            b"data" => { data = sz; break; }
+            b"fmt " => {
+                ch = u16le(&b, o + 10);
+                rate = u32le(&b, o + 12);
+                bits = u16le(&b, o + 22);
+            }
+            b"data" => {
+                data = sz;
+                break;
+            }
             _ => {}
         }
         o += 8 + sz + (sz & 1);
@@ -50,7 +65,12 @@ fn convert_makes_a_valid_wav() {
 fn upsample_makes_a_valid_dsf() {
     let dir = tempfile::tempdir().unwrap();
     let (core, _rx) = Core::new();
-    let id = core.submit(JobSpec::Upsample(UpsampleSpec { input: testdata("test-stereo-dsd64-440hz.dsf"), out_dir: dir.path().into(), mult: 128, container: DsdContainer::Dsf }));
+    let id = core.submit(JobSpec::Upsample(UpsampleSpec {
+        input: testdata("test-stereo-dsd64-440hz.dsf"),
+        out_dir: dir.path().into(),
+        mult: 128,
+        container: DsdContainer::Dsf,
+    }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);
     let out = PathBuf::from(&core.results()[0].output);
@@ -70,8 +90,17 @@ fn upsample_makes_a_valid_dsf() {
 fn cancel_stops_a_job_and_leaves_no_output() {
     let dir = tempfile::tempdir().unwrap();
     let (core, _rx) = Core::new();
-    let id = core.submit(JobSpec::Upsample(UpsampleSpec { input: testdata("test-stereo-dsd64-440hz.dsf"), out_dir: dir.path().into(), mult: 256, container: DsdContainer::Dsf }));
-    let id2 = core.submit(JobSpec::Convert(ConvertSpec { input: testdata("test-stereo-dsd64-1khz.dsf"), out_dir: dir.path().into(), rate_hz: 88_200 }));
+    let id = core.submit(JobSpec::Upsample(UpsampleSpec {
+        input: testdata("test-stereo-dsd64-440hz.dsf"),
+        out_dir: dir.path().into(),
+        mult: 256,
+        container: DsdContainer::Dsf,
+    }));
+    let id2 = core.submit(JobSpec::Convert(ConvertSpec {
+        input: testdata("test-stereo-dsd64-1khz.dsf"),
+        out_dir: dir.path().into(),
+        rate_hz: 88_200,
+    }));
     // second job is queued: cancel it directly, first while running
     core.cancel(id2);
     assert_eq!(core.job(id2).unwrap().state, JobState::Cancelled);
@@ -90,7 +119,11 @@ fn bad_input_fails_with_a_message() {
     let bad = dir.path().join("x.dsf");
     std::fs::write(&bad, b"not a dsf").unwrap();
     let (core, _rx) = Core::new();
-    let id = core.submit(JobSpec::Convert(ConvertSpec { input: bad, out_dir: dir.path().join("o"), rate_hz: 88_200 }));
+    let id = core.submit(JobSpec::Convert(ConvertSpec {
+        input: bad,
+        out_dir: dir.path().join("o"),
+        rate_hz: 88_200,
+    }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Failed);
     assert!(matches!(&core.results()[0].outcome, Outcome::Failed(m) if !m.is_empty()));
@@ -106,7 +139,13 @@ fn iso_probe_and_extract() {
     assert_eq!(info.title, "Album title");
     assert_eq!(info.areas[0].tracks.len(), 3);
     let dir = tempfile::tempdir().unwrap();
-    let id = core.submit(JobSpec::DiscIso(IsoSpec { iso: iso.clone(), out_dir: dir.path().into(), area: None, tracks: vec![], container: DsdContainer::Dsf }));
+    let id = core.submit(JobSpec::DiscIso(IsoSpec {
+        iso: iso.clone(),
+        out_dir: dir.path().into(),
+        area: None,
+        tracks: vec![],
+        container: DsdContainer::Dsf,
+    }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Done, "{}", j.message);
     let r = &core.results()[0];
@@ -118,7 +157,13 @@ fn iso_probe_and_extract() {
         assert_eq!(u64::from_le_bytes(b[12..20].try_into().unwrap()), b.len() as u64);
     }
     // DFF too
-    let id = core.submit(JobSpec::DiscIso(IsoSpec { iso, out_dir: dir.path().join("dff"), area: None, tracks: vec![2], container: DsdContainer::Dff }));
+    let id = core.submit(JobSpec::DiscIso(IsoSpec {
+        iso,
+        out_dir: dir.path().join("dff"),
+        area: None,
+        tracks: vec![2],
+        container: DsdContainer::Dff,
+    }));
     assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
     let o = core.results().last().unwrap().outputs[0].clone();
     assert_eq!(&std::fs::read(o).unwrap()[..4], b"FRM8");
@@ -129,10 +174,21 @@ fn measure_and_ps3_say_later_beta() {
     let (core, _rx) = Core::new();
     assert!(!core.measure_status().tool.installed);
     assert!(core.measure_status().tool.problem.contains("later beta"));
-    let id = core.submit(JobSpec::Measure(MeasureSpec { converter: "reference".into(), profile: MeasureProfile::Quick, out_dir: std::env::temp_dir() }));
+    let id = core.submit(JobSpec::Measure(MeasureSpec {
+        converter: "reference".into(),
+        profile: MeasureProfile::Quick,
+        out_dir: std::env::temp_dir(),
+    }));
     let j = core.wait(id, T).unwrap();
     assert_eq!(j.state, JobState::Failed);
     assert!(j.message.contains("later beta"));
-    let id = core.submit(JobSpec::DiscPs3(Ps3Spec { host: "127.0.0.1".into(), port: 1, out_dir: std::env::temp_dir(), format: Ps3Format::Dsf, area: None, tracks: vec![] }));
+    let id = core.submit(JobSpec::DiscPs3(Ps3Spec {
+        host: "127.0.0.1".into(),
+        port: 1,
+        out_dir: std::env::temp_dir(),
+        format: Ps3Format::Dsf,
+        area: None,
+        tracks: vec![],
+    }));
     assert!(core.wait(id, T).unwrap().message.contains("later beta"));
 }

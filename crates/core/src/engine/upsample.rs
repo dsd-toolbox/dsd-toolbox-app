@@ -9,7 +9,8 @@ use std::path::PathBuf;
 pub const MULTS: [u32; 5] = [64, 128, 256, 512, 1024];
 
 pub fn output_path(spec: &UpsampleSpec) -> PathBuf {
-    spec.out_dir.join(format!("{}-DSD{}.{}", stem(&spec.input), spec.mult, spec.container.ext()))
+    spec.out_dir
+        .join(format!("{}-DSD{}.{}", stem(&spec.input), spec.mult, spec.container.ext()))
 }
 
 pub fn run(spec: &UpsampleSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {

@@ -36,7 +36,9 @@ fn open_folder(path: String) {
 #[tauri::command]
 fn demo_files() -> Vec<String> {
     // Screenshot/test helper: DSDTB_DEMO is a path-separated list of files to preload.
-    std::env::var("DSDTB_DEMO").map(|v| std::env::split_paths(&v).map(|p| p.to_string_lossy().into_owned()).collect()).unwrap_or_default()
+    std::env::var("DSDTB_DEMO")
+        .map(|v| std::env::split_paths(&v).map(|p| p.to_string_lossy().into_owned()).collect())
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -46,7 +48,10 @@ fn default_output() -> String {
 
 #[tauri::command]
 fn snapshot(app: State<App>) -> Snapshot {
-    Snapshot { jobs: app.core.jobs(), results: app.core.results() }
+    Snapshot {
+        jobs: app.core.jobs(),
+        results: app.core.results(),
+    }
 }
 
 #[tauri::command]
@@ -96,12 +101,27 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(App { core })
         .invoke_handler(tauri::generate_handler![
-            file_size, open_folder, default_output, demo_files, snapshot, submit, cancel, cancel_all, remove_job, retry,
-            probe_iso, ps3_status, measure_status
+            file_size,
+            open_folder,
+            default_output,
+            demo_files,
+            snapshot,
+            submit,
+            cancel,
+            cancel_all,
+            remove_job,
+            retry,
+            probe_iso,
+            ps3_status,
+            measure_status
         ])
         .setup(move |app| {
-            let add = MenuItemBuilder::with_id("add", "Add files…").accelerator("CmdOrCtrl+O").build(app)?;
-            let out = MenuItemBuilder::with_id("out", "Choose output folder…").accelerator("CmdOrCtrl+Shift+O").build(app)?;
+            let add = MenuItemBuilder::with_id("add", "Add files…")
+                .accelerator("CmdOrCtrl+O")
+                .build(app)?;
+            let out = MenuItemBuilder::with_id("out", "Choose output folder…")
+                .accelerator("CmdOrCtrl+Shift+O")
+                .build(app)?;
             let about = MenuItemBuilder::with_id("about", "About DSD Toolbox").build(app)?;
             let file = SubmenuBuilder::new(app, "File").item(&add).item(&out).separator().quit().build()?;
             let help = SubmenuBuilder::new(app, "Help").item(&about).build()?;

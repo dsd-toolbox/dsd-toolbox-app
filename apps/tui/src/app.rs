@@ -75,7 +75,18 @@ pub struct App {
 
 impl App {
     pub fn new(model: Model, color: bool, ascii: bool) -> Self {
-        App { model, focus: Focus::Main, overlay: Overlay::None, sel: [0; 3], toast: None, color, ascii, quit: false, open_enabled: false, nav_rect: (0, 0, 0) }
+        App {
+            model,
+            focus: Focus::Main,
+            overlay: Overlay::None,
+            sel: [0; 3],
+            toast: None,
+            color,
+            ascii,
+            quit: false,
+            open_enabled: false,
+            nav_rect: (0, 0, 0),
+        }
     }
 
     pub fn say(&mut self, s: impl Into<String>) {
@@ -196,7 +207,11 @@ impl App {
             KeyCode::Char('i') if !ps3 => self.open_browser(Purpose::Iso),
             KeyCode::Char('e') if ps3 => {
                 let d = &self.model.disc;
-                self.overlay = Overlay::Ps3(Ps3Edit { host: LineEdit::new(d.host.clone()), port: LineEdit::new(d.port.clone()), field: 0 });
+                self.overlay = Overlay::Ps3(Ps3Edit {
+                    host: LineEdit::new(d.host.clone()),
+                    port: LineEdit::new(d.port.clone()),
+                    field: 0,
+                });
             }
             KeyCode::Char('o') => self.open_browser(Purpose::OutDir),
             KeyCode::Char('c') => self.model.connect(),
@@ -233,7 +248,11 @@ impl App {
         match k.code {
             KeyCode::Down | KeyCode::Char('j') => self.sel[si] = (self.sel[si] + 1).min(len.saturating_sub(1)),
             KeyCode::Up | KeyCode::Char('k') => self.sel[si] = self.sel[si].saturating_sub(1),
-            KeyCode::Char('a') => self.open_browser(if page == Page::Upsample { Purpose::PcmFiles } else { Purpose::Files }),
+            KeyCode::Char('a') => self.open_browser(if page == Page::Upsample {
+                Purpose::PcmFiles
+            } else {
+                Purpose::Files
+            }),
             KeyCode::Char('o') => self.open_browser(Purpose::OutDir),
             KeyCode::Char('p') | KeyCode::Right | KeyCode::Char('l') => self.model.queue_mut(page).unwrap().cycle_preset(1),
             KeyCode::Char('P') => self.model.queue_mut(page).unwrap().cycle_preset(-1),
@@ -302,7 +321,13 @@ impl App {
             return;
         }
         match k.code {
-            KeyCode::Char('p') | KeyCode::Right | KeyCode::Char('l') | KeyCode::Up | KeyCode::Down | KeyCode::Char('j') | KeyCode::Char('k') => {
+            KeyCode::Char('p')
+            | KeyCode::Right
+            | KeyCode::Char('l')
+            | KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Char('j')
+            | KeyCode::Char('k') => {
                 let n = self.model.profiles.len();
                 self.model.measure.profile = (self.model.measure.profile + 1) % n;
             }
@@ -318,10 +343,24 @@ impl App {
 
     pub fn open_browser(&mut self, purpose: Purpose) {
         let start = match purpose {
-            Purpose::OutDir if !self.model.out_dir.is_empty() && std::path::Path::new(&self.model.out_dir).is_dir() => PathBuf::from(&self.model.out_dir),
-            _ => std::env::var("DSD_TUI_START").map(PathBuf::from).or_else(|_| std::env::current_dir()).unwrap_or_else(|_| PathBuf::from("/")),
+            Purpose::OutDir if !self.model.out_dir.is_empty() && std::path::Path::new(&self.model.out_dir).is_dir() => {
+                PathBuf::from(&self.model.out_dir)
+            }
+            _ => std::env::var("DSD_TUI_START")
+                .map(PathBuf::from)
+                .or_else(|_| std::env::current_dir())
+                .unwrap_or_else(|_| PathBuf::from("/")),
         };
-        let mut b = Browser { purpose, dir: start, entries: vec![], sel: 0, input: LineEdit::default(), in_input: false, added: 0, marked: BTreeSet::new() };
+        let mut b = Browser {
+            purpose,
+            dir: start,
+            entries: vec![],
+            sel: 0,
+            input: LineEdit::default(),
+            in_input: false,
+            added: 0,
+            marked: BTreeSet::new(),
+        };
         refresh(&mut b);
         self.overlay = Overlay::Browser(b);
     }
@@ -434,7 +473,11 @@ impl App {
                 KeyCode::Char('u') if b.purpose.multi() => b.marked.clear(),
                 KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') | KeyCode::Char(' ') => {
                     if let Some(e) = b.entries.get(b.sel).cloned() {
-                        let p = if e.name == ".." { b.dir.parent().map(|p| p.to_path_buf()).unwrap_or(b.dir.clone()) } else { b.dir.join(&e.name) };
+                        let p = if e.name == ".." {
+                            b.dir.parent().map(|p| p.to_path_buf()).unwrap_or(b.dir.clone())
+                        } else {
+                            b.dir.join(&e.name)
+                        };
                         if e.is_dir {
                             b.dir = p;
                             b.sel = 0;
@@ -457,7 +500,10 @@ impl App {
         let mut connect = false;
         for p in acts {
             let ps = p.to_string_lossy().into_owned();
-            let nm = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| ps.clone());
+            let nm = p
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| ps.clone());
             match purpose {
                 Purpose::Files | Purpose::PcmFiles => {
                     let page = self.model.page;
@@ -486,7 +532,14 @@ impl App {
                 b.in_input = false;
                 b.input = LineEdit::default();
             }
-            msgs.insert(0, if added == 1 { "Added 1 file".to_string() } else { format!("Added {} files", added) });
+            msgs.insert(
+                0,
+                if added == 1 {
+                    "Added 1 file".to_string()
+                } else {
+                    format!("Added {} files", added)
+                },
+            );
         }
         if close {
             self.overlay = Overlay::None;

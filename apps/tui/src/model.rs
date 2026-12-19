@@ -88,7 +88,13 @@ pub struct DoneRecord {
 
 impl Queue {
     fn new(kind: &'static str, presets: Vec<String>) -> Self {
-        Queue { files: vec![], presets, preset: 0, running: false, kind }
+        Queue {
+            files: vec![],
+            presets,
+            preset: 0,
+            running: false,
+            kind,
+        }
     }
     pub fn preset_name(&self) -> &str {
         &self.presets[self.preset]
@@ -104,14 +110,32 @@ impl Queue {
         let lower = path.to_lowercase();
         let pcm = self.kind == "Upsample" && (lower.ends_with(".wav") || lower.ends_with(".flac"));
         if !(lower.ends_with(".dsf") || lower.ends_with(".dff") || pcm) {
-            return Err(if self.kind == "Upsample" { "only .dsf, .dff, .wav and .flac files" } else { "only .dsf and .dff files" }.into());
+            return Err(if self.kind == "Upsample" {
+                "only .dsf, .dff, .wav and .flac files"
+            } else {
+                "only .dsf and .dff files"
+            }
+            .into());
         }
         if self.files.iter().any(|f| f.path == path) {
             return Err("already in the queue".into());
         }
         let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(2_800_000);
-        let name = Path::new(path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.into());
-        self.files.push(Item { path: path.into(), name, size, pct: 0.0, state: State::Queued, elapsed_ms: 0, err: None, out: None, job: None });
+        let name = Path::new(path)
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.into());
+        self.files.push(Item {
+            path: path.into(),
+            name,
+            size,
+            pct: 0.0,
+            state: State::Queued,
+            elapsed_ms: 0,
+            err: None,
+            out: None,
+            job: None,
+        });
         Ok(())
     }
     pub fn start(&mut self) {
@@ -169,11 +193,18 @@ impl Disc {
     }
     pub fn source(&self) -> Result<DiscSource, String> {
         if self.ps3 {
-            let port: u16 = self.port.trim().parse().map_err(|_| "Port must be a number from 1 to 65535".to_string())?;
+            let port: u16 = self
+                .port
+                .trim()
+                .parse()
+                .map_err(|_| "Port must be a number from 1 to 65535".to_string())?;
             if port == 0 || self.host.trim().is_empty() {
                 return Err("Enter the PS3 address and port".into());
             }
-            Ok(DiscSource::Ps3 { host: self.host.trim().into(), port })
+            Ok(DiscSource::Ps3 {
+                host: self.host.trim().into(),
+                port,
+            })
         } else if self.iso.is_empty() {
             Err("Choose an ISO first".into())
         } else {
@@ -207,8 +238,28 @@ impl Model {
             results: vec![],
             convert: Queue::new("Conversion", engine.convert_presets()),
             upsample: Queue::new("Upsample", engine.upsample_presets()),
-            measure: Measure { profile: 0, converter: 0, pct: None, job: None, result: None, err: None },
-            disc: Disc { ps3: false, iso: String::new(), host: String::new(), port: "2002".into(), connecting: None, info: None, fmt: 0, area: 0, copy: None, copy_ms: 0, copied: None, err: None },
+            measure: Measure {
+                profile: 0,
+                converter: 0,
+                pct: None,
+                job: None,
+                result: None,
+                err: None,
+            },
+            disc: Disc {
+                ps3: false,
+                iso: String::new(),
+                host: String::new(),
+                port: "2002".into(),
+                connecting: None,
+                info: None,
+                fmt: 0,
+                area: 0,
+                copy: None,
+                copy_ms: 0,
+                copied: None,
+                err: None,
+            },
             notice: None,
             formats_iso: engine.disc_formats(false),
             formats_ps3: engine.disc_formats(true),
@@ -235,7 +286,11 @@ impl Model {
     }
 
     pub fn formats(&self) -> &[String] {
-        if self.disc.ps3 { &self.formats_ps3 } else { &self.formats_iso }
+        if self.disc.ps3 {
+            &self.formats_ps3
+        } else {
+            &self.formats_iso
+        }
     }
 
     pub fn cancel_queue(&mut self, p: Page) {
@@ -274,7 +329,12 @@ impl Model {
         if let Ok(source) = self.disc.source() {
             self.disc.copied = None;
             self.disc.err = None;
-            let job = Job::DiscCopy { source, out_dir: self.out_dir.clone(), format: self.disc.fmt, area: self.disc.area };
+            let job = Job::DiscCopy {
+                source,
+                out_dir: self.out_dir.clone(),
+                format: self.disc.fmt,
+                area: self.disc.area,
+            };
             self.disc.copy_ms = 0;
             self.disc.copy = Some((self.engine.submit(job), 0.0));
         }
@@ -296,7 +356,10 @@ impl Model {
         self.measure.result = None;
         self.measure.err = None;
         self.measure.pct = Some(0.0);
-        self.measure.job = Some(self.engine.submit(Job::Measure { converter: self.measure.converter, profile: self.measure.profile }));
+        self.measure.job = Some(self.engine.submit(Job::Measure {
+            converter: self.measure.converter,
+            profile: self.measure.profile,
+        }));
     }
     pub fn cancel_measure(&mut self) {
         if let Some(id) = self.measure.job.take() {
@@ -328,7 +391,19 @@ impl Model {
                 }
                 Some(i) => {
                     let input = q.files[i].path.clone();
-                    let job = if page == Page::Convert { Job::Convert { input, out_dir: out.clone(), preset } } else { Job::Upsample { input, out_dir: out.clone(), preset } };
+                    let job = if page == Page::Convert {
+                        Job::Convert {
+                            input,
+                            out_dir: out.clone(),
+                            preset,
+                        }
+                    } else {
+                        Job::Upsample {
+                            input,
+                            out_dir: out.clone(),
+                            preset,
+                        }
+                    };
                     let id = self.engine.submit(job);
                     let f = &mut self.queue_mut(page).unwrap().files[i];
                     f.state = State::Running;
@@ -392,7 +467,13 @@ impl Model {
                         let secs = f.elapsed_ms as f64 / 1000.0;
                         let dir = Path::new(&p).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or(out_dir);
                         let name = f.name.clone();
-                        self.results.push(DoneRecord { name, preset, secs, dir, out: p });
+                        self.results.push(DoneRecord {
+                            name,
+                            preset,
+                            secs,
+                            dir,
+                            out: p,
+                        });
                     }
                     Ok(_) => {
                         f.state = State::Failed;
@@ -459,7 +540,11 @@ impl Model {
     }
 
     pub fn busy(&self) -> bool {
-        self.convert.running || self.upsample.running || self.disc.connecting.is_some() || self.disc.copy.is_some() || self.measure.job.is_some()
+        self.convert.running
+            || self.upsample.running
+            || self.disc.connecting.is_some()
+            || self.disc.copy.is_some()
+            || self.measure.job.is_some()
     }
 }
 

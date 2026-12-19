@@ -22,8 +22,16 @@ pub fn run(spec: &ConvertSpec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     let name = spec.input.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     ctx.message(0.0, &format!("Converting {name}"));
     let mut hook = |p: dsd2pcm::Progress| {
-        let pct = if p.total == 0 { 0.0 } else { p.done as f64 / p.total as f64 * 100.0 };
-        if ctx.progress(pct, &format!("Converting {name}")) { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
+        let pct = if p.total == 0 {
+            0.0
+        } else {
+            p.done as f64 / p.total as f64 * 100.0
+        };
+        if ctx.progress(pct, &format!("Converting {name}")) {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
     };
     match convert_file_with(&spec.input, &out, &opts, &mut hook) {
         Ok(r) => {

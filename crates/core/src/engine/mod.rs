@@ -53,7 +53,11 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn new(cancel: Arc<AtomicBool>, sink: impl Fn(f64, &str) + Send + Sync + 'static) -> Ctx {
-        Ctx { cancel, sink: Box::new(sink), last: Mutex::new((Instant::now() - Duration::from_secs(1), -1.0)) }
+        Ctx {
+            cancel,
+            sink: Box::new(sink),
+            last: Mutex::new((Instant::now() - Duration::from_secs(1), -1.0)),
+        }
     }
     /// A context with no listener and a flag of its own, for tests and one-shot use.
     pub fn detached() -> (Ctx, Arc<AtomicBool>) {
@@ -88,7 +92,9 @@ impl Ctx {
 }
 
 pub(crate) fn stem(p: &Path) -> String {
-    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "output".into())
+    p.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "output".into())
 }
 
 /// A file name that is safe on Linux, macOS and Windows.
@@ -98,7 +104,11 @@ pub fn sanitize(s: &str) -> String {
         .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
         .collect();
     let t = t.trim().trim_matches('.').trim();
-    if t.is_empty() { "untitled".into() } else { t.chars().take(120).collect() }
+    if t.is_empty() {
+        "untitled".into()
+    } else {
+        t.chars().take(120).collect()
+    }
 }
 
 pub(crate) fn ensure_dir(p: &Path) -> Result<(), EngineError> {

@@ -42,7 +42,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// `~/Music/DSD Toolbox` (or the user profile on Windows).
 pub fn default_output_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     home.join("Music").join("DSD Toolbox")
 }
 
@@ -55,7 +58,16 @@ impl Core {
     /// A core with another PS3 backend (the future Rust client, or a test double).
     pub fn with_ps3_backend(ps3: Arc<dyn Ps3Backend>) -> (Core, Receiver<Event>) {
         let (tx, rx) = channel();
-        let inner = Inner { st: Mutex::new(State { next_id: 1, jobs: Vec::new(), results: Vec::new() }), tx, ps3, max_parallel: AtomicUsize::new(1) };
+        let inner = Inner {
+            st: Mutex::new(State {
+                next_id: 1,
+                jobs: Vec::new(),
+                results: Vec::new(),
+            }),
+            tx,
+            ps3,
+            max_parallel: AtomicUsize::new(1),
+        };
         (Core { inner: Arc::new(inner) }, rx)
     }
 
@@ -97,7 +109,11 @@ impl Core {
                 elapsed_ms: 0,
             };
             job_ev = job.clone();
-            st.jobs.push(Rec { job, cancel: Arc::new(AtomicBool::new(false)), started: None });
+            st.jobs.push(Rec {
+                job,
+                cancel: Arc::new(AtomicBool::new(false)),
+                started: None,
+            });
         }
         self.emit(Event::Job(job_ev));
         self.dispatch();
@@ -112,7 +128,9 @@ impl Core {
                 if running >= self.inner.max_parallel.load(Ordering::Relaxed) {
                     return;
                 }
-                let Some(r) = st.jobs.iter_mut().find(|r| r.job.state == JobState::Queued) else { return };
+                let Some(r) = st.jobs.iter_mut().find(|r| r.job.state == JobState::Queued) else {
+                    return;
+                };
                 r.job.state = JobState::Running;
                 r.started = Some(Instant::now());
                 (r.job.clone(), r.cancel.clone())
@@ -146,7 +164,9 @@ impl Core {
     fn progress(&self, id: JobId, pct: f64, msg: &str) {
         let ev = {
             let mut st = lock(&self.inner.st);
-            let Some(r) = st.jobs.iter_mut().find(|r| r.job.id == id) else { return };
+            let Some(r) = st.jobs.iter_mut().find(|r| r.job.id == id) else {
+                return;
+            };
             if r.job.state != JobState::Running {
                 return;
             }
@@ -165,12 +185,21 @@ impl Core {
     fn finish(&self, id: JobId, r: Result<EngineOutput, EngineError>) {
         let (job_ev, result) = {
             let mut st = lock(&self.inner.st);
-            let Some(rec) = st.jobs.iter_mut().find(|r| r.job.id == id) else { return };
+            let Some(rec) = st.jobs.iter_mut().find(|r| r.job.id == id) else {
+                return;
+            };
             let dur = rec.started.map_or(0, |s| s.elapsed().as_millis() as u64);
             let (state, outcome, out) = match r {
                 Ok(o) => (JobState::Done, Outcome::Done, o),
                 Err(EngineError::Cancelled) => (JobState::Cancelled, Outcome::Cancelled, EngineOutput::default()),
-                Err(EngineError::Failed(m)) => (JobState::Failed, Outcome::Failed(m.clone()), EngineOutput { detail: m, ..Default::default() }),
+                Err(EngineError::Failed(m)) => (
+                    JobState::Failed,
+                    Outcome::Failed(m.clone()),
+                    EngineOutput {
+                        detail: m,
+                        ..Default::default()
+                    },
+                ),
             };
             rec.job.state = state;
             rec.job.elapsed_ms = dur;
@@ -187,7 +216,11 @@ impl Core {
                 name: rec.job.name.clone(),
                 input: rec.job.input.clone(),
                 preset: rec.job.preset.clone(),
-                output: if outputs.len() == 1 { outputs[0].clone() } else { rec.job.spec.out_dir().display().to_string() },
+                output: if outputs.len() == 1 {
+                    outputs[0].clone()
+                } else {
+                    rec.job.spec.out_dir().display().to_string()
+                },
                 outputs,
                 out_dir: out_dir_of(&rec.job.spec, &out.outputs),
                 duration_ms: dur,
@@ -229,7 +262,12 @@ impl Core {
 
     /// Cancels every job that is not finished.
     pub fn cancel_all(&self) {
-        let ids: Vec<JobId> = lock(&self.inner.st).jobs.iter().filter(|r| !r.job.state.is_finished()).map(|r| r.job.id).collect();
+        let ids: Vec<JobId> = lock(&self.inner.st)
+            .jobs
+            .iter()
+            .filter(|r| !r.job.state.is_finished())
+            .map(|r| r.job.id)
+            .collect();
         for id in ids {
             self.cancel(id);
         }
@@ -301,8 +339,16 @@ impl Core {
     pub fn ps3_status(&self, host: &str, port: u16) -> Ps3Status {
         let tool = self.inner.ps3.status();
         match ps3::check_reachable(host, port) {
-            Ok(()) => Ps3Status { reachable: true, message: format!("{host}:{port} answers"), tool },
-            Err(m) => Ps3Status { reachable: false, message: m, tool },
+            Ok(()) => Ps3Status {
+                reachable: true,
+                message: format!("{host}:{port} answers"),
+                tool,
+            },
+            Err(m) => Ps3Status {
+                reachable: false,
+                message: m,
+                tool,
+            },
         }
     }
 
@@ -316,7 +362,9 @@ impl Core {
 }
 
 fn file_name(p: &Path) -> String {
-    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
+    p.file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
 }
 
 fn out_dir_of(spec: &JobSpec, outputs: &[PathBuf]) -> String {

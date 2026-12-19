@@ -20,7 +20,12 @@ pub struct NotYet;
 
 impl Ps3Backend for NotYet {
     fn status(&self) -> ToolStatus {
-        ToolStatus { installed: false, path: String::new(), version: String::new(), problem: COMING_LATER.into() }
+        ToolStatus {
+            installed: false,
+            path: String::new(),
+            version: String::new(),
+            problem: COMING_LATER.into(),
+        }
     }
     fn copy(&self, _spec: &Ps3Spec, _ctx: &Ctx) -> Result<EngineOutput, EngineError> {
         Err(EngineError::failed(COMING_LATER))

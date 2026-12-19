@@ -245,7 +245,7 @@ impl JobSpec {
         match self {
             JobSpec::Convert(s) => format!("WAV 24-bit / {} kHz", s.rate_hz as f64 / 1000.0),
             JobSpec::Upsample(s) => format!("DSD{} {}", s.mult, s.container.ext().to_uppercase()),
-            JobSpec::DiscIso(s) => format!("{}", s.container.ext().to_uppercase()),
+            JobSpec::DiscIso(s) => s.container.ext().to_uppercase(),
             JobSpec::DiscPs3(s) => s.format.arg().to_uppercase(),
             JobSpec::Measure(s) => format!("{:?}", s.profile),
         }

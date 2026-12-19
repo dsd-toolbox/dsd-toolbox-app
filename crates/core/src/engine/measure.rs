@@ -8,7 +8,12 @@ pub const COMING_LATER: &str = "Measure is coming in a later beta";
 
 pub fn status() -> MeasureStatus {
     MeasureStatus {
-        tool: ToolStatus { installed: false, path: String::new(), version: String::new(), problem: COMING_LATER.into() },
+        tool: ToolStatus {
+            installed: false,
+            path: String::new(),
+            version: String::new(),
+            problem: COMING_LATER.into(),
+        },
         converters: Vec::<ConverterInfo>::new(),
     }
 }
