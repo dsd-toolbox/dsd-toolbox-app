@@ -189,8 +189,11 @@ pub fn cancel(key: &str) {
 pub enum Cached {
     /// The lookup finished, with a match or without one.
     Ready(Arc<Prefetched>),
-    /// There is none (never started, cancelled, or it failed): the copy looks up for itself.
+    /// There is none (never started or cancelled): the copy looks up for itself.
     None,
+    /// The lookup started at load could not reach the service, or it was busy, after all its retries. Asking
+    /// again at copy time would hold the copy up for minutes, so the copy uses the disc's own text.
+    Failed,
     /// It did not end within the deadline.
     TimedOut,
 }
@@ -208,7 +211,9 @@ pub fn wait(key: &str, ctx: &Ctx, deadline: Duration, on_wait: impl FnOnce()) ->
     loop {
         match &*st {
             State::Done(p) => {
-                return if info_of(key, p).status == LookupStatus::Failed || p.areas.is_empty() {
+                return if info_of(key, p).status == LookupStatus::Failed {
+                    Cached::Failed
+                } else if p.areas.is_empty() {
                     Cached::None
                 } else {
                     Cached::Ready(Arc::clone(p))

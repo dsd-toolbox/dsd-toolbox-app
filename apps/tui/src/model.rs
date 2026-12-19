@@ -185,6 +185,10 @@ pub struct Disc {
     pub copy_ms: u64,
     pub copied: Option<String>,
     pub err: Option<String>,
+    /// What the running copy is doing, in words (from the engine).
+    pub note: String,
+    /// The MusicBrainz state of the loaded disc, in words; empty before a disc is loaded.
+    pub lookup: String,
     /// The focused row on the page: Source (ISO or PS3), Output, Format, Area, Copy. Up and Down move it;
     /// Enter acts on it.
     pub row: DiscRow,
@@ -288,6 +292,8 @@ impl Model {
                 copy_ms: 0,
                 copied: None,
                 err: None,
+                note: String::new(),
+                lookup: String::new(),
                 row: DiscRow::Source,
             },
             notice: None,
@@ -347,6 +353,7 @@ impl Model {
                 self.disc.info = None;
                 self.disc.copied = None;
                 self.disc.err = None;
+                self.disc.lookup.clear();
                 self.disc.connecting = Some(self.engine.submit(Job::DiscProbe(src)));
             }
             Err(e) => self.notice = Some(e),
@@ -366,6 +373,7 @@ impl Model {
                 area: self.disc.area,
             };
             self.disc.copy_ms = 0;
+            self.disc.note.clear();
             self.disc.copy = Some((self.engine.submit(job), 0.0));
         }
     }
@@ -478,6 +486,16 @@ impl Model {
                         *pct = p;
                     }
                 }
+                return;
+            }
+            Ev::Note(id, m) => {
+                if self.disc.copy.is_some_and(|(jid, _)| jid == *id) {
+                    self.disc.note = m.clone();
+                }
+                return;
+            }
+            Ev::Lookup(m) => {
+                self.disc.lookup = m.clone();
                 return;
             }
             Ev::Finished(id, r) => (*id, r.clone()),

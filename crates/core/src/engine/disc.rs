@@ -157,6 +157,10 @@ fn options_for(a: &CopyArgs, network: bool, ctx: &Ctx, dry_run: bool) -> Options
                     ctx.message(base, "Looking up names and cover art on MusicBrainz…");
                 }
             }
+            Cached::Failed => {
+                options.musicbrainz = false;
+                ctx.message(base, "MusicBrainz was busy or unreachable; using the disc's own text");
+            }
             Cached::TimedOut => {
                 options.musicbrainz = false;
                 ctx.message(base, "The MusicBrainz lookup took too long; using the disc's own text");

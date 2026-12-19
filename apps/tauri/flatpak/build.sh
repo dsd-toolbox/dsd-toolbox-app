@@ -21,7 +21,8 @@ install -Dm644 $APP.servicemenu.desktop "$OUT/build/files/share/kio/servicemenus
 flatpak build-finish "$OUT/build" --command=dsd-toolbox-tauri \
   --socket=wayland --socket=fallback-x11 --share=ipc --device=dri \
   --filesystem=xdg-music \
-  --talk-name=org.freedesktop.Notifications
+  --talk-name=org.freedesktop.Notifications \
+  --talk-name=org.freedesktop.FileManager1
 flatpak build-export "$OUT/repo" "$OUT/build"
 flatpak build-bundle "$OUT/repo" "$OUT/$APP.flatpak" $APP
 ls -l "$OUT/$APP.flatpak"

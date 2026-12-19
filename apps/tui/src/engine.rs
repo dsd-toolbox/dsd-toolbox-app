@@ -78,6 +78,10 @@ pub enum Ev {
     /// Percent 0..=100.
     Progress(JobId, f64),
     Finished(JobId, Result<Outcome, String>),
+    /// What a running job is doing, in words (e.g. waiting for MusicBrainz).
+    Note(JobId, String),
+    /// How the MusicBrainz lookup of the loaded disc goes, in words.
+    Lookup(String),
 }
 
 pub trait Engine {

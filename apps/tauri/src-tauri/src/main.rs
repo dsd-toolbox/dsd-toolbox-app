@@ -52,7 +52,16 @@ fn open_folder(path: String) -> Result<(), String> {
         .ok()
         .and_then(|mut d| d.find_map(|e| e.ok().map(|e| e.path())))
         .unwrap_or(dir);
-    tauri_plugin_opener::reveal_item_in_dir(target).map_err(|e| e.to_string())
+    // The file manager selects the file; if it can't be asked (no FileManager1 service, or a sandbox
+    // without that permission), open the folder itself through xdg-open, which Flatpak sends to the portal.
+    tauri_plugin_opener::reveal_item_in_dir(&target)
+        .or_else(|_| tauri_plugin_opener::open_path(folder_of(&target), None::<&str>))
+        .map_err(|e| e.to_string())
+}
+
+fn folder_of(p: &std::path::Path) -> String {
+    let d = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
+    d.to_string_lossy().into_owned()
 }
 
 #[tauri::command]
@@ -285,6 +294,7 @@ fn main() {
             remove_job,
             retry,
             probe_iso,
+            probe_ps3,
             take_open_file,
             lookup_iso,
             lookup_ps3,

@@ -206,20 +206,30 @@ fn draw_status(f: &mut Frame, app: &App, th: &Th, area: Rect) {
     let hint: Vec<(&str, &str)> = match (&app.overlay, app.focus) {
         (Overlay::Browser(b), _) if b.in_input => vec![("Tab", "complete"), ("Enter", "open/add"), ("Esc", "list")],
         (Overlay::Browser(b), _) if b.purpose.multi() => vec![
+            ("type", "find"),
             (ud, "move"),
-            ("Space", "mark"),
-            ("A", "all"),
+            ("Space/Ins", "mark"),
+            ("Ctrl+A", "all"),
             ("Enter", "add"),
             (th.g("←", "<"), "up"),
             ("/", "path"),
-            ("Esc", "close"),
+            ("Esc", "clear/close"),
+        ],
+        (Overlay::Browser(b), _) if b.purpose == Purpose::OutDir => vec![
+            ("type", "find"),
+            (ud, "move"),
+            ("Enter", "open"),
+            ("Ctrl+O", "choose"),
+            (th.g("←", "<"), "up"),
+            ("Esc", "clear/close"),
         ],
         (Overlay::Browser(_), _) => vec![
+            ("type", "find"),
             (ud, "move"),
             ("Enter", "open/pick"),
             (th.g("←", "<"), "up"),
             ("/", "type path"),
-            ("Esc", "close"),
+            ("Esc", "clear/close"),
         ],
         (Overlay::Ps3(_), _) => vec![("Tab", "field"), ("Enter", "connect"), ("Esc", "cancel")],
         (Overlay::Help, _) => vec![("any key", "close")],
@@ -495,6 +505,9 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         }));
     }
     let visible = d.info.is_some();
+    if visible && !d.lookup.is_empty() {
+        head.push(Line::styled(trunc(th, &d.lookup, w.saturating_sub(2)), th.dim()));
+    }
     head.push(Line::raw(""));
     let hh = head.len() as u16;
     let foot_h = if d.copy.is_some() || d.copied.is_some() || d.err.is_some() {
@@ -608,10 +621,15 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
     if let Some((_, pct)) = d.copy {
         foot.insert(
             0,
-            Line::from(vec![
-                Span::styled("Copying  ", th.dim()),
-                Span::raw(gauge(th, pct, w.saturating_sub(12).min(50))),
-            ]),
+            if pct < 0.5 && !d.note.is_empty() {
+                // before the first sector is written, say what it waits for (the MusicBrainz lookup, a busy service)
+                Line::styled(trunc(th, &d.note, w.saturating_sub(2)), th.dim())
+            } else {
+                Line::from(vec![
+                    Span::styled("Copying  ", th.dim()),
+                    Span::raw(gauge(th, pct, w.saturating_sub(12).min(50))),
+                ])
+            },
         );
     } else if let Some(p) = &d.copied {
         foot.insert(
@@ -799,18 +817,26 @@ fn draw_browser(f: &mut Frame, b: &Browser, th: &Th, area: Rect) {
     f.render_widget(
         Paragraph::new(Line::styled(
             if b.in_input {
-                "Tab completes, Enter opens or adds, Esc back to list"
+                "Tab completes, Enter opens or adds, Esc back to list".to_string()
+            } else if b.query.is_empty() {
+                "Type to find   / type a path".to_string()
             } else {
-                "/ type a path"
+                format!(
+                    "Find: {}{}   {} of {}   Esc clears",
+                    b.query,
+                    th.g("▏", "_"),
+                    b.shown.len(),
+                    b.entries.len()
+                )
             },
-            th.dim(),
+            if b.query.is_empty() || b.in_input { th.dim() } else { th.accent() },
         )),
         rows[1],
     );
     let h = rows[2].height as usize;
     let top = if b.sel >= h { b.sel + 1 - h } else { 0 };
     let mut lines = vec![];
-    for (i, e) in b.entries.iter().enumerate().skip(top).take(h) {
+    for (i, e) in b.shown.iter().enumerate().skip(top).take(h) {
         let name = if e.is_dir { format!("{}/", e.name) } else { e.name.clone() };
         let size = if e.is_dir { String::new() } else { fmt_size(e.size) };
         let w = rows[2].width as usize;
@@ -837,9 +863,9 @@ fn draw_browser(f: &mut Frame, b: &Browser, th: &Th, area: Rect) {
     }
     f.render_widget(Paragraph::new(lines), rows[2]);
     let foot = match b.purpose {
-        Purpose::OutDir => "c  choose this folder   Enter open folder   Esc close".to_string(),
+        Purpose::OutDir => "Ctrl+O choose this folder   Enter open folder   Esc close".to_string(),
         Purpose::Files | Purpose::PcmFiles => format!(
-            "Space mark   Enter add marked or current   Esc close   {} marked, {} added",
+            "Space/Ins mark   Ctrl+A all   Enter add   Esc close   {} marked, {} added",
             b.marked.len(),
             b.added
         ),

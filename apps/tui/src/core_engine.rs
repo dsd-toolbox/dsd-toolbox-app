@@ -122,7 +122,16 @@ impl Engine for CoreEngine {
                 let (tx, core) = (self.probe_tx.clone(), self.core.clone());
                 std::thread::spawn(move || {
                     let r = match src {
-                        DiscSource::Iso(p) => core.probe_iso(std::path::Path::new(&p)).map(map_disc),
+                        DiscSource::Iso(p) => {
+                            let path = std::path::Path::new(&p);
+                            let r = core.probe_iso(path).map(map_disc);
+                            if r.is_ok() {
+                                // names and cover art are looked up while the user looks at the tracks;
+                                // the copy uses the result instead of asking again
+                                core.lookup_iso(path);
+                            }
+                            r
+                        }
                         DiscSource::Ps3 { host, port } => {
                             let st = core.ps3_status(&host, port);
                             if !st.reachable {
@@ -130,7 +139,11 @@ impl Engine for CoreEngine {
                             } else if !st.tool.installed {
                                 Err(st.tool.problem)
                             } else {
-                                core.probe_ps3(&host, port).map(map_disc)
+                                let r = core.probe_ps3(&host, port).map(map_disc);
+                                if r.is_ok() {
+                                    core.lookup_ps3(&host, port);
+                                }
+                                r
                             }
                         }
                     };
@@ -205,6 +218,9 @@ impl Engine for CoreEngine {
                 c::Event::Job(j) => {
                     if j.state == c::JobState::Running {
                         out.push(Ev::Progress(j.id, j.pct));
+                        if !j.message.is_empty() {
+                            out.push(Ev::Note(j.id, j.message.clone()));
+                        }
                     }
                 }
                 c::Event::Result(r) => {
@@ -219,7 +235,8 @@ impl Engine for CoreEngine {
                     out.push(Ev::Finished(r.id, res));
                     self.core.remove(r.id);
                 }
-                c::Event::Removed(_) | c::Event::Lookup(_) => {}
+                c::Event::Lookup(i) => out.push(Ev::Lookup(lookup_text(&i))),
+                c::Event::Removed(_) => {}
             }
         }
         out
@@ -262,5 +279,22 @@ impl Engine for CoreEngine {
     }
     fn is_real(&self) -> bool {
         true
+    }
+}
+
+/// The MusicBrainz state of the loaded disc, as one line for the Copy page.
+fn lookup_text(i: &c::LookupInfo) -> String {
+    match i.status {
+        c::LookupStatus::Running => "MusicBrainz: looking up names and cover art…".into(),
+        c::LookupStatus::Matched => {
+            let year = if i.year.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", i.year)
+            };
+            format!("MusicBrainz: {} · {}{}", i.title, i.artist, year)
+        }
+        c::LookupStatus::NoMatch => "MusicBrainz: no match; the disc's own text will be used".into(),
+        c::LookupStatus::Failed => "MusicBrainz busy or unreachable; the disc's own text will be used".into(),
     }
 }

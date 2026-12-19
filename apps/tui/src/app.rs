@@ -39,6 +39,10 @@ pub struct Browser {
     pub purpose: Purpose,
     pub dir: PathBuf,
     pub entries: Vec<Entry>,
+    /// What the user has typed to narrow the list (type-to-filter); empty shows everything.
+    pub query: String,
+    /// The entries that match `query`, best first; `sel` indexes this list.
+    pub shown: Vec<Entry>,
     pub sel: usize,
     pub input: LineEdit,
     pub in_input: bool,
@@ -215,9 +219,28 @@ impl App {
             }
             KeyCode::Char('o') => self.open_browser(Purpose::OutDir),
             KeyCode::Char('c') => self.model.connect(),
-            KeyCode::Char('f') | KeyCode::Right | KeyCode::Char('l') => {
+            // f cycles the format from anywhere; the arrows change a value only on the Format or Area row
+            // (Right used to cycle the format from any row, which switched copies to DFF by accident)
+            KeyCode::Char('f') => {
                 let n = self.model.formats().len();
                 self.model.disc.fmt = (self.model.disc.fmt + 1) % n;
+            }
+            KeyCode::Right | KeyCode::Left | KeyCode::Char('l') | KeyCode::Char('h')
+                if matches!(self.model.disc.row, DiscRow::Format | DiscRow::Area) =>
+            {
+                let back = matches!(k.code, KeyCode::Left | KeyCode::Char('h'));
+                let step = |v: usize, n: usize| if back { (v + n - 1) % n } else { (v + 1) % n };
+                if self.model.disc.row == DiscRow::Format {
+                    let n = self.model.formats().len();
+                    if n > 0 {
+                        self.model.disc.fmt = step(self.model.disc.fmt, n);
+                    }
+                } else {
+                    let n = self.model.disc.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0);
+                    if n > 1 {
+                        self.model.disc.area = step(self.model.disc.area, n);
+                    }
+                }
             }
             KeyCode::Char('a') => {
                 let n = self.model.disc.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0);
@@ -384,6 +407,8 @@ impl App {
             purpose,
             dir: start,
             entries: vec![],
+            query: String::new(),
+            shown: Vec::new(),
             sel: 0,
             input: LineEdit::default(),
             in_input: false,
@@ -454,32 +479,45 @@ impl App {
                 }
             }
         } else {
-            let n = b.entries.len();
+            let n = b.shown.len();
+            let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+            let alt = k.modifiers.contains(KeyModifiers::ALT);
             match k.code {
-                KeyCode::Esc | KeyCode::Char('q') => close = true,
-                KeyCode::Down | KeyCode::Char('j') => b.sel = (b.sel + 1).min(n.saturating_sub(1)),
-                KeyCode::Up | KeyCode::Char('k') => b.sel = b.sel.saturating_sub(1),
+                // Esc clears the filter first, then closes
+                KeyCode::Esc if !b.query.is_empty() => set_query(b, String::new()),
+                KeyCode::Esc => close = true,
+                KeyCode::Char('c') if ctrl => close = true,
+                KeyCode::Down => b.sel = (b.sel + 1).min(n.saturating_sub(1)),
+                KeyCode::Up => b.sel = b.sel.saturating_sub(1),
                 KeyCode::PageDown => b.sel = (b.sel + 10).min(n.saturating_sub(1)),
                 KeyCode::PageUp => b.sel = b.sel.saturating_sub(10),
-                KeyCode::Home | KeyCode::Char('g') => b.sel = 0,
-                KeyCode::End | KeyCode::Char('G') => b.sel = n.saturating_sub(1),
+                KeyCode::Home => b.sel = 0,
+                KeyCode::End => b.sel = n.saturating_sub(1),
                 KeyCode::Char('/') | KeyCode::Tab => {
                     b.in_input = true;
                     if b.input.is_empty() {
                         b.input.set(format!("{}/", b.dir.display()).replace("//", "/"));
                     }
                 }
-                KeyCode::Left | KeyCode::Char('h') | KeyCode::Backspace => {
+                // Backspace edits the filter while there is one, otherwise goes up a folder
+                KeyCode::Backspace if !b.query.is_empty() => {
+                    let mut q = b.query.clone();
+                    q.pop();
+                    set_query(b, q);
+                }
+                KeyCode::Left | KeyCode::Backspace => {
                     if let Some(p) = b.dir.parent() {
                         b.dir = p.to_path_buf();
                         b.sel = 0;
+                        b.query.clear();
                         refresh(b);
                     }
                 }
-                KeyCode::Char('c') if b.purpose == Purpose::OutDir => acts.push(b.dir.clone()),
-                // multi-select: Space marks the file under the cursor and moves down; A marks every file; u clears
-                KeyCode::Char(' ') if b.purpose.multi() => {
-                    if let Some(e) = b.entries.get(b.sel).cloned() {
+                KeyCode::Char('o') if ctrl && b.purpose == Purpose::OutDir => acts.push(b.dir.clone()),
+                // multi-select: Insert (or Space while not filtering) marks the file under the cursor and moves
+                // down; Ctrl+A marks every shown file; Ctrl+U clears the marks
+                KeyCode::Insert | KeyCode::Char(' ') if b.purpose.multi() && (k.code == KeyCode::Insert || b.query.is_empty()) => {
+                    if let Some(e) = b.shown.get(b.sel).cloned() {
                         if !e.is_dir {
                             let p = b.dir.join(&e.name);
                             if !b.marked.remove(&p) {
@@ -489,8 +527,8 @@ impl App {
                     }
                     b.sel = (b.sel + 1).min(n.saturating_sub(1));
                 }
-                KeyCode::Char('A') if b.purpose.multi() => {
-                    let all: Vec<PathBuf> = b.entries.iter().filter(|e| !e.is_dir).map(|e| b.dir.join(&e.name)).collect();
+                KeyCode::Char('a') if ctrl && b.purpose.multi() => {
+                    let all: Vec<PathBuf> = b.shown.iter().filter(|e| !e.is_dir).map(|e| b.dir.join(&e.name)).collect();
                     if all.iter().all(|p| b.marked.contains(p)) {
                         for p in all {
                             b.marked.remove(&p);
@@ -499,9 +537,15 @@ impl App {
                         b.marked.extend(all);
                     }
                 }
-                KeyCode::Char('u') if b.purpose.multi() => b.marked.clear(),
-                KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') | KeyCode::Char(' ') => {
-                    if let Some(e) = b.entries.get(b.sel).cloned() {
+                KeyCode::Char('u') if ctrl && b.purpose.multi() => b.marked.clear(),
+                // any other printable key narrows the list: type part of a name to find it
+                KeyCode::Char(ch) if !ctrl && !alt => {
+                    let mut q = b.query.clone();
+                    q.push(ch);
+                    set_query(b, q);
+                }
+                KeyCode::Enter | KeyCode::Right => {
+                    if let Some(e) = b.shown.get(b.sel).cloned() {
                         let p = if e.name == ".." {
                             b.dir.parent().map(|p| p.to_path_buf()).unwrap_or(b.dir.clone())
                         } else {
@@ -510,6 +554,7 @@ impl App {
                         if e.is_dir {
                             b.dir = p;
                             b.sel = 0;
+                            b.query.clear();
                             refresh(b);
                         } else if b.purpose.multi() && !b.marked.is_empty() {
                             acts.extend(std::mem::take(&mut b.marked));
@@ -584,7 +629,52 @@ impl App {
 
 fn refresh(b: &mut Browser) {
     b.entries = fsbrowse::list(&b.dir, b.purpose.filter());
-    if b.sel >= b.entries.len() {
+    b.shown = filter_entries(&b.entries, &b.query);
+    if b.sel >= b.shown.len() {
         b.sel = 0;
     }
+}
+
+fn set_query(b: &mut Browser, q: String) {
+    b.query = q;
+    b.shown = filter_entries(&b.entries, &b.query);
+    b.sel = 0;
+}
+
+/// Type-to-filter: case-insensitive; names that start with the query come first, then names that contain it,
+/// then names that contain its letters in order (so "pfdsm" finds "Pink Floyd - Dark Side of the Moon").
+/// Within each group the folder listing's own order is kept. `..` shows only while nothing is typed.
+pub fn filter_entries(entries: &[Entry], query: &str) -> Vec<Entry> {
+    if query.is_empty() {
+        return entries.to_vec();
+    }
+    let q: Vec<char> = query.to_lowercase().chars().collect();
+    let qs: String = q.iter().collect();
+    let mut ranked: Vec<(u8, usize, &Entry)> = Vec::new();
+    for (i, e) in entries.iter().enumerate() {
+        if e.name == ".." {
+            continue;
+        }
+        let n = e.name.to_lowercase();
+        let rank = if n.starts_with(&qs) {
+            0
+        } else if n.contains(&qs) {
+            1
+        } else {
+            let mut it = q.iter().peekable();
+            for c in n.chars() {
+                if it.peek() == Some(&&c) {
+                    it.next();
+                }
+            }
+            if it.peek().is_none() {
+                2
+            } else {
+                continue;
+            }
+        };
+        ranked.push((rank, i, e));
+    }
+    ranked.sort_by_key(|(r, i, _)| (*r, *i));
+    ranked.into_iter().map(|(_, _, e)| e.clone()).collect()
 }

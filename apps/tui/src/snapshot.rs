@@ -129,7 +129,7 @@ pub fn dump(dir: &str, files: &[String], ascii: bool, demo: bool) -> std::io::Re
     out("2-convert-running", 100, 30, &mut app)?;
     k(&mut app, "a");
     out("2-convert-browser", 100, 30, &mut app)?;
-    k(&mut app, " j j");
+    k(&mut app, " ↓↓");
     out("2-convert-browser-marked", 100, 30, &mut app)?;
     k(&mut app, "\x1b");
     k(&mut app, "o");
@@ -223,13 +223,62 @@ mod tests {
     }
 
     #[test]
+    fn typing_filters_the_browser() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("DSD_TUI_START", TESTDATA);
+        let mut app = fake_app();
+        k(&mut app, "2a");
+        let all = match &app.overlay {
+            crate::app::Overlay::Browser(b) => b.shown.len(),
+            _ => panic!("no browser"),
+        };
+        k(&mut app, "440");
+        if let crate::app::Overlay::Browser(b) = &app.overlay {
+            assert!(!b.shown.is_empty() && b.shown.len() < all, "{} of {}", b.shown.len(), all);
+            assert!(b.shown.iter().all(|e| e.name.to_lowercase().contains("440")));
+        } else {
+            panic!("no browser");
+        }
+        // Esc clears the filter, a second Esc closes
+        k(&mut app, "\x1b");
+        if let crate::app::Overlay::Browser(b) = &app.overlay {
+            assert_eq!(b.shown.len(), all);
+        } else {
+            panic!("closed on the first Esc");
+        }
+        k(&mut app, "\x1b");
+        assert!(!matches!(app.overlay, crate::app::Overlay::Browser(_)));
+    }
+
+    #[test]
+    fn filter_ranks_prefix_then_substring_then_letters() {
+        use crate::fsbrowse::Entry;
+        let e = |n: &str| Entry {
+            name: n.into(),
+            is_dir: false,
+            size: 0,
+        };
+        let list = vec![
+            e(".."),
+            e("Wish You Were Here.iso"),
+            e("Pink Floyd - Dark Side.iso"),
+            e("Dark Star.iso"),
+        ];
+        let names = |q: &str| crate::app::filter_entries(&list, q).into_iter().map(|e| e.name).collect::<Vec<_>>();
+        assert_eq!(names("dark"), vec!["Dark Star.iso", "Pink Floyd - Dark Side.iso"]);
+        assert_eq!(names("pfds"), vec!["Pink Floyd - Dark Side.iso"]);
+        assert_eq!(names("zzz"), Vec::<String>::new());
+        assert_eq!(names("").len(), 4);
+    }
+
+    #[test]
     fn multi_select_adds_all_marked() {
         let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let td = TESTDATA;
         std::env::set_var("DSD_TUI_START", td);
         let mut app = fake_app();
         k(&mut app, "2a");
-        k(&mut app, "Aj\n");
+        k(&mut app, "\x01↓\n");
         assert_eq!(app.model.convert.files.len(), 2);
         assert!(matches!(app.overlay, crate::app::Overlay::Browser(_)));
     }
