@@ -20,7 +20,7 @@ for (const [fmt, label] of [['wav', 'WAV'], ['flac', 'FLAC'], ['aiff', 'AIFF'], 
       const ok = true;
       CONVERT_PRESETS.push([`${label} ${bits}-bit / ${khz} kHz`, ok, ok ? '' : 'FLAC output is limited to 88.2 kHz', { rate_hz: hz, format: fmt, bits }]);
     }
-const UPSAMPLE_PRESETS = [['DSD64 (PCM input only)', true, '', 64], ['DSD128', true, '', 128], ['DSD256', true, '', 256]];
+const UPSAMPLE_PRESETS = [['DSD64 (PCM input only)', true, '', 64], ['DSD128', true, '', 128], ['DSD256', true, '', 256], ['DSD512', true, '', 512], ['DSD1024 (about 2.7 GB per 4-minute stereo track)', true, '', 1024]];
 const LATER = 'Coming in a later beta';
 
 const st = {
@@ -217,18 +217,20 @@ const pages = {
     const info = d.tab === 'iso' ? d.info : d.ps3info;
     const areas = info ? info.areas : [];
     const cur = areas.find(a => a.area === d.area) || areas[0];
-    const listing = info ? `<div class="card" style="margin:16px 0 0;background:var(--bg)"><strong>${esc(info.title || 'Untitled disc')}</strong>
+    const artist = info && info.artist && info.artist !== info.title ? info.artist : '';
+    const total = cur ? cur.tracks.reduce((n, t) => n + t.seconds, 0) : 0;
+    const listing = info ? `<div class="card" style="margin:16px 0 0;background:var(--bg)"><strong>${esc(info.title || 'Untitled disc')}</strong>${artist ? ` <span class="muted">· ${esc(artist)}</span>` : ''}
           <dl class="kv" style="margin-top:8px"><dt>Areas</dt><dd>${areas.map(a => `${a.area === 'stereo' ? 'Stereo' : 'Multichannel'} (${a.channels} ch, ${a.tracks.length} tracks)`).join(', ') || 'none'}</dd></dl>
           ${areas.length > 1 ? `<label class="f">Area<select id="area">${areas.map(a => `<option value="${a.area}" ${cur && a.area === cur.area ? 'selected' : ''}>${a.area === 'stereo' ? 'Stereo' : 'Multichannel'}</option>`).join('')}</select></label>` : ''}
-          ${cur ? `<ol class="tracks" style="margin:8px 0 0;padding-left:1.4em">${cur.tracks.map(t => `<li>${esc(t.title || 'Track ' + t.number)} <span class="muted">${fmtSecs(t.seconds)}</span></li>`).join('')}</ol>` : ''}</div>` : '';
+          ${cur ? `<table class="tracks"><tbody>${cur.tracks.map(t => `<tr><td class="n">${t.number}</td><td class="t">${esc(t.title || 'Track ' + t.number)}</td><td class="d">${fmtSecs(t.seconds)}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="t muted">${cur.tracks.length} tracks</td><td class="d">${fmtSecs(total)}</td></tr></tfoot></table>` : ''}</div>` : '';
     const err = d.err ? `<p style="color:var(--bad,#c33)">${esc(d.err)}</p>` : '';
     let body;
     if (d.tab === 'iso') {
-      body = `<div class="row"><span class="path" style="max-width:60ch">${esc(d.iso || 'No ISO chosen')}</span><button class="btn" id="isopick">Choose ISO…</button></div>${err}${listing}`;
+      body = `<div class="row"><span class="path" style="max-width:60ch" title="${esc(d.iso || '')}">${esc(d.iso ? d.iso.split(/[\\/]/).pop() : 'No ISO chosen')}</span><button class="btn" id="isopick">Choose ISO…</button></div>${err}${listing}`;
     } else {
       body = `<div class="row"><label class="f">Address<input type="text" id="host" value="${esc(d.host)}" placeholder="PS3 address"></label><label class="f">Port<input type="number" id="port" value="${d.port}" style="min-width:90px;width:90px"></label><button class="btn primary" id="conn" style="align-self:flex-end" ${d.connecting ? 'disabled' : ''}>${d.connecting ? 'Connecting…' : 'Connect'}</button></div>${err}${listing}`;
     }
-    const prog = job ? `<div class="card"><progress max="100" value="${job.pct}" aria-label="Copy progress"></progress> <span class="state ${job.state}">${job.state === 'running' ? Math.round(job.pct) + '%' : job.state[0].toUpperCase() + job.state.slice(1)}</span><p class="muted" style="margin:6px 0 0">${esc(job.message)}</p></div>` : '';
+    const prog = job ? `<div class="card"><progress max="100" ${job.pct > 0 ? `value="${job.pct}"` : ''} aria-label="Copy progress"></progress> <span class="state ${job.state}">${job.state === 'running' ? (job.pct > 0 ? Math.round(job.pct) + '%' : 'Starting…') : job.state[0].toUpperCase() + job.state.slice(1)}</span><p class="muted" style="margin:6px 0 0">${esc(job.message)}</p></div>` : '';
     const running = job && ['queued', 'running'].includes(job.state);
     return [`<h1>Copy a disc</h1><p class="sub">Read a disc image, or a disc in a PS3 over the network.</p>
     <div class="card"><div class="tabs" role="tablist">

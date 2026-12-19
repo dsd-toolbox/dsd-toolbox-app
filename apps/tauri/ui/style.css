@@ -78,3 +78,15 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
 #toast{position:fixed;right:20px;bottom:20px;background:var(--text);color:var(--bg);padding:10px 16px;border-radius:8px;opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none}
 #toast.show{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* disc track list: an invisible table, so numbers, titles and times line up */
+.tracks{width:auto;border-collapse:collapse;margin-top:8px;font-variant-numeric:tabular-nums}
+.tracks td{padding:3px 0;border:0;vertical-align:baseline}
+.tracks td.n{text-align:right;color:var(--muted);padding-right:12px;min-width:2ch}
+.tracks td.t{padding-right:28px;user-select:text}
+.tracks td.d{text-align:right;color:var(--muted)}
+.tracks tfoot td{padding-top:8px;font-size:12.5px}
+/* a job that has started but reports no percentage yet (MusicBrainz lookup, cover art): a moving bar, not a stuck one */
+progress:indeterminate{background:linear-gradient(90deg,var(--line) 0%,var(--accent) 50%,var(--line) 100%);background-size:200% 100%;animation:busy 1.2s linear infinite}
+progress:indeterminate::-webkit-progress-bar{background:transparent}
+@keyframes busy{from{background-position:100% 0}to{background-position:-100% 0}}
+@media (prefers-reduced-motion:reduce){progress:indeterminate{animation:none;background:var(--accent-soft)}}

@@ -58,6 +58,11 @@ pub fn probe(source: &dyn DiscSource) -> Result<DiscInfo, EngineError> {
     } else {
         info.album_title.clone()
     };
+    let artist = if info.album_artist.is_empty() {
+        info.disc_artist.clone()
+    } else {
+        info.album_artist.clone()
+    };
     let areas = info
         .areas
         .iter()
@@ -79,7 +84,11 @@ pub fn probe(source: &dyn DiscSource) -> Result<DiscInfo, EngineError> {
                 .collect(),
         })
         .collect();
-    Ok(DiscInfo { title, areas })
+    Ok(DiscInfo {
+        title,
+        artist,
+        areas,
+    })
 }
 
 /// Copies tracks to DSF or DSDIFF. `network` gives the first half of the progress bar to the
@@ -143,6 +152,10 @@ pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> 
         Event::Warning { message } | Event::Note { message } => ctx.message(base, &message),
         _ => {}
     };
+    if lookup && !network {
+        // the lookup and the cover download come before the first track; say so, or the bar looks stuck
+        ctx.message(base, "Looking up names and cover art on MusicBrainz…");
+    }
     let report = with_token(ctx, |token| sacd_copy(source, &options, token, &mut handler)).map_err(|e| {
         // a cancel can surface as a broken connection; the job's own flag says what happened
         if ctx.is_cancelled() {

@@ -21,7 +21,7 @@ const MAX_JSON: usize = 8 << 20;
 const MAX_COVER: usize = 25 << 20;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(30);
 const JSON_DEADLINE: Duration = Duration::from_secs(60);
-const COVER_DEADLINE: Duration = Duration::from_secs(300);
+const COVER_DEADLINE: Duration = Duration::from_secs(60); // a cover is optional: never hold a copy for minutes
 const MAX_REDIRECTS: usize = 5;
 /// The only hosts a cover download may be redirected to (subdomains included).
 pub const COVER_HOSTS: [&str; 2] = ["coverartarchive.org", "archive.org"];

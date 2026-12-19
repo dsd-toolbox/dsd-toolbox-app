@@ -388,6 +388,9 @@ pub struct AreaInfo {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DiscInfo {
     pub title: String,
+    /// The album artist, or the disc artist when the album has none; empty when the disc names nobody.
+    #[serde(default)]
+    pub artist: String,
     pub areas: Vec<AreaInfo>,
 }
 
