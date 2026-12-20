@@ -21,3 +21,6 @@ tauri-plugin-window-state = "2"
 serde.workspace = true
 serde_json.workspace = true
 dsd-toolbox-core = { path = "../../../crates/core" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
