@@ -98,6 +98,20 @@ fn round_trip_short_and_odd_lengths() {
     }
 }
 
+/// The input the 60-second fuzz job found: 21 frames at 176.4 kHz. The encoded frame's payload
+/// contains the bytes of a second frame header. Symphonia keeps the real frame because that
+/// header's CRC8 does not match. The fuzz job must be run with `--no-cfg-fuzzing` (see ci.yml):
+/// otherwise symphonia skips the CRC8 and reports no packets.
+#[test]
+fn twenty_one_frames_at_176k_round_trip() {
+    let data = [
+        10u8, 0, 0, 248, 3, 217, 95, 95, 95, 95, 0, 0, 216, 3, 204, 255, 255, 248, 255, 0, 64, 250, 0, 0, 0, 248, 3, 217, 95, 95, 95, 95,
+        0, 0, 216, 3, 204, 255, 255, 248, 255, 0, 64, 250, 0, 207,
+    ];
+    let dir = tmp();
+    flac_roundtrip_common::from_bytes(&data, dir.path());
+}
+
 /// The inputs the fuzz job found: a last block of 4 or 8 frames made flac-codec 1.3.3 write a broken stream.
 #[test]
 fn a_very_short_last_block_round_trips() {
