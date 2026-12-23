@@ -15,7 +15,7 @@ Shared versions live in the root `[workspace.dependencies]` table; `cargo deny` 
 
 ## Vetting of the direct dependencies
 
-State of 23 Dec 2026. Versions are the ones in `Cargo.lock`; figures come from crates.io, the projects' GitHub issues and
+State of 23 Dec 2026. Versions are the ones in `Cargo.lock`; release counts include pre-releases. Figures come from crates.io, the projects' GitHub issues and
 OSV. "Closed" counts the issues opened in the last 12 months that are closed by now. "Oldest bug without a comment" is
 the oldest open bug report nobody has commented on. For the bugs, all titles in the stated group were read, and
 the text of every report named here. "Tree" is the number of crates the dependency brings, itself not
@@ -88,7 +88,8 @@ All of these except alac-encoder had commits in the second half of 2026.
 - Fit: Rust only, no `unsafe`, writes tags and pictures.
 - Open bugs read: all nine reports. flac-codec#14, a **broken stream** when the last block is very short, affected us;
   `engine/flac.rs` avoids it and `flac_gate.rs` tests for it. flac-codec#7 and #9 need options we do not set, #11 needs a
-  writer that is dropped without `finalize` (we always finish a completed file), and #6 affects only the size. The other two are a question and a packaging request.
+  writer that is dropped without `finalize` (we always finish a completed file), and #6 affects only the size.
+  The others are questions and requests.
 - Risk: one owner, few users, and none of the seven reports of the last 12 months is closed.
 - Alternatives: flacenc (1.2 M downloads, encoder only, last release 18 Dec 2025); libFLAC through `libflac-sys` (132 k), the
   reference encoder, at the price of C code in the build.
