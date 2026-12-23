@@ -43,8 +43,51 @@ pub fn decode(path: &Path) -> Result<(u32, u32, usize, Vec<i32>), String> {
     Ok((bits, rate, ch, out))
 }
 
+/// Decodes with the reference decoder (`flac -d`, libFLAC) to raw interleaved samples. None when the tool is missing
+/// or refuses the file.
+fn reference_decode(path: &Path, bits: u32) -> Option<Vec<i32>> {
+    let raw = path.with_extension("ref.raw");
+    let ok = std::process::Command::new("flac")
+        .args(["-d", "-s", "-f", "--force-raw-format", "--endian=little", "--sign=signed", "-o"])
+        .arg(&raw)
+        .arg(path)
+        .status()
+        .ok()?
+        .success();
+    let bytes = ok.then(|| std::fs::read(&raw).ok()).flatten()?;
+    let _ = std::fs::remove_file(&raw);
+    let per = if bits == 16 { 2 } else { 3 };
+    Some(
+        bytes
+            .chunks_exact(per)
+            .map(|c| {
+                if per == 2 {
+                    i32::from(i16::from_le_bytes([c[0], c[1]]))
+                } else {
+                    i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Symphonia first (fast, in process). When it disagrees, libFLAC decides: Symphonia 0.6.1 resyncs on frame-header look-alikes
+/// inside a frame's payload and then reports no packets for a stream that `flac -t`, `flac -d` and ffmpeg all read correctly
+/// (issue 110). A file that libFLAC decodes to exactly our input is right; anything else is still a failure.
 pub fn roundtrip(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
     encode_pcm(path, rate, bits, ch, samples, &Tags::default()).map_err(|e| format!("encode: {e:?}"))?;
+    let first = check_with_symphonia(path, rate, bits, ch, samples);
+    match first {
+        Ok(()) => Ok(()),
+        Err(e) => match reference_decode(path, bits) {
+            Some(got) if got == samples => Ok(()),
+            Some(_) => Err(format!("{e}; libFLAC decodes other samples too")),
+            None => Err(e),
+        },
+    }
+}
+
+fn check_with_symphonia(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
     let (b, r, c, got) = decode(path)?;
     if (r, b, c) != (rate, bits, usize::from(ch)) {
         return Err(format!("stream parameters {:?}", (r, b, c)));
