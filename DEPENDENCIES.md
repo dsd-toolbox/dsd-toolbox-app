@@ -15,12 +15,13 @@ Shared versions live in the root `[workspace.dependencies]` table; `cargo deny` 
 
 ## Vetting of the direct dependencies
 
-State of 23 Dec 2026. Versions are the ones in `Cargo.lock`; release counts include pre-releases. Figures come from crates.io, the projects' GitHub issues and
-OSV. "Closed" counts the issues opened in the last 12 months that are closed by now. "Oldest bug without a comment" is
-the oldest open bug report nobody has commented on. For the bugs, all titles in the stated group were read, and
-the text of every report named here. "Tree" is the number of crates the dependency brings, itself not
-counted, for all platforms and with build tools; trees overlap. OSV lists no vulnerability for any locked version, only
-"unmaintained" notices for chrono and for three crates of the zbus 5 family (`deny.toml` lists them).
+State of 23 Dec 2026. Versions are the ones in `Cargo.lock`; release counts include pre-releases. Figures come from
+crates.io, the projects' GitHub issues and OSV. "Closed" counts the issues opened in the last 12 months that are
+closed by now. "Oldest bug without a comment" is the oldest open bug report nobody has commented on. The sections
+below the table say which open reports were read: all titles of the group, and the text of each report discussed
+there. "Tree" is the number of crates the dependency brings, itself not counted, for all platforms and with build
+tools; trees overlap. OSV lists no vulnerability for any locked version, only "unmaintained" notices for chrono and
+for three crates of the zbus 5 family (`deny.toml` lists them).
 
 ### Main dependencies
 
