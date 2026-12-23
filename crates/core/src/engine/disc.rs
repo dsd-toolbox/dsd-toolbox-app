@@ -124,7 +124,7 @@ pub struct CopyArgs<'a> {
 const LOOKUP_DEADLINE: Duration = Duration::from_secs(150);
 
 /// The options of a copy; with `lookup`, the lookup started at load time is waited for and used.
-fn options_for(a: &CopyArgs, network: bool, ctx: &Ctx, dry_run: bool) -> Options {
+fn options_for(a: &CopyArgs, ctx: &Ctx, dry_run: bool) -> Options {
     let mut options = Options {
         container: match a.container {
             DsdContainer::Dsf => Container::Dsf,
@@ -144,30 +144,30 @@ fn options_for(a: &CopyArgs, network: bool, ctx: &Ctx, dry_run: bool) -> Options
         ..Options::default()
     };
     if a.lookup {
-        let base = if network { 50.0 } else { 0.0 };
+        // these come before anything is copied, also before the network copy of a PS3 disc: always 0
         match lookup::wait(a.key, ctx, LOOKUP_DEADLINE, || {
-            ctx.message(base, "Waiting for the MusicBrainz lookup that started when the disc was loaded…")
+            ctx.message(0.0, "Waiting for the MusicBrainz lookup that started when the disc was loaded…")
         }) {
             Cached::Ready(p) => {
                 options.prefetched = Some(p);
                 options.musicbrainz = false;
                 if !dry_run {
                     // replaces the wait message: the lookup is over
-                    ctx.message(base, "Copying…");
+                    ctx.message(0.0, "Copying…");
                 }
             }
             Cached::None => {
                 if !dry_run {
-                    ctx.message(base, "Looking up names and cover art on MusicBrainz…");
+                    ctx.message(0.0, "Looking up names and cover art on MusicBrainz…");
                 }
             }
             Cached::Failed => {
                 options.musicbrainz = false;
-                ctx.message(base, "MusicBrainz was busy or unreachable; using the disc's own text");
+                ctx.message(0.0, "MusicBrainz was busy or unreachable; using the disc's own text");
             }
             Cached::TimedOut => {
                 options.musicbrainz = false;
-                ctx.message(base, "The MusicBrainz lookup took too long; using the disc's own text");
+                ctx.message(0.0, "The MusicBrainz lookup took too long; using the disc's own text");
             }
         }
     }
@@ -176,45 +176,49 @@ fn options_for(a: &CopyArgs, network: bool, ctx: &Ctx, dry_run: bool) -> Options
 
 /// The files a copy would write, with the same names (and the same lookup) as the copy.
 pub fn plan(source: &dyn DiscSource, a: &CopyArgs, ctx: &Ctx) -> Result<Vec<PathBuf>, EngineError> {
-    let options = options_for(a, false, ctx, true);
+    let options = options_for(a, ctx, true);
     let report = with_token(ctx, |token| sacd_copy(source, &options, token, &mut |_| {})).map_err(map_err)?;
     Ok(report.planned.into_iter().map(|p| p.path).collect())
 }
 
 pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
     ensure_dir(a.out_dir)?;
-    let options = options_for(a, network, ctx, false);
+    let options = options_for(a, ctx, false);
     let lookup = options.musicbrainz;
     let base = if network { 50.0 } else { 0.0 };
+    // where the bar is: a status message keeps it there
+    let mut at = 0.0_f64;
     let mut handler = |e: Event| match e {
         Event::Network {
             stage,
             done_sectors,
             total_sectors,
         } => {
-            let pct = if total_sectors == 0 {
+            at = if total_sectors == 0 {
                 0.0
             } else {
                 done_sectors as f64 / total_sectors as f64 * base
             };
-            ctx.progress(pct, &format!("PS3: {stage}"));
+            ctx.progress(at, &format!("PS3: {stage}"));
         }
         Event::TrackStart { index, count, path, .. } => {
             let name = Path::new(&path)
                 .file_name()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or(path);
-            ctx.message(base, &format!("Track {} of {}: {}", index + 1, count, name));
+            at = at.max(base); // the network copy is over
+            ctx.message(at, &format!("Track {} of {}: {}", index, count, name));
         }
         Event::Progress { percent, message, .. } => {
-            ctx.progress(base + percent * (100.0 - base) / 100.0, &message);
+            at = base + percent * (100.0 - base) / 100.0;
+            ctx.progress(at, &message);
         }
-        Event::Warning { message } | Event::Note { message } => ctx.message(base, &message),
+        Event::Warning { message } | Event::Note { message } => ctx.message(at, &message),
         _ => {}
     };
     if lookup && !network {
         // no lookup was started at load time: it comes before the first track, so say so
-        ctx.message(base, "Looking up names and cover art on MusicBrainz…");
+        ctx.message(0.0, "Looking up names and cover art on MusicBrainz…");
     }
     let report = with_token(ctx, |token| sacd_copy(source, &options, token, &mut handler)).map_err(|e| {
         // a cancel can surface as a broken connection; the job's own flag says what happened
@@ -254,4 +258,84 @@ pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> 
         detail,
         data: serde_json::to_value(&summary).ok(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dsd_toolbox_sacd::ps3::sim::{SimOptions, Simulator};
+    use dsd_toolbox_sacd::source::open_disc;
+    use dsd_toolbox_sacd::{IsoSource, Prefetched, PrefetchedArea, Ps3Source};
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn ps3_copy_with_a_finished_lookup_never_moves_the_bar_back() {
+        let iso = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/full-text.iso");
+        let opened = IsoSource(iso.clone())
+            .open(
+                Want::Toc,
+                &mut SrcCtx {
+                    cancel: &CancelToken::new(),
+                    events: &mut |_| {},
+                    workdir: &std::env::temp_dir(),
+                },
+            )
+            .unwrap();
+        let disc = open_disc(&opened.image).unwrap();
+        let areas = &disc.toc().areas;
+        let mut o = SimOptions::new(iso);
+        o.bind = "127.0.0.1:0".parse().unwrap();
+        o.areas = areas
+            .iter()
+            .map(|a| (i64::from(a.audio_start_lsn), i64::from(a.audio_end_lsn)))
+            .collect();
+        let mut sim = Simulator::start(o).unwrap();
+        let (host, port) = (sim.address.ip().to_string(), sim.address.port());
+
+        let key = lookup::key_ps3(&host, port);
+        lookup::put_finished(
+            &key,
+            Prefetched {
+                areas: areas
+                    .iter()
+                    .map(|a| PrefetchedArea {
+                        slot: a.slot,
+                        matched: None,
+                        cover: None,
+                        failed: false,
+                        messages: vec![(false, "a note of the lookup".into())],
+                    })
+                    .collect(),
+            },
+        );
+        let seen = Arc::new(Mutex::new(Vec::<(f64, String)>::new()));
+        let sink = Arc::clone(&seen);
+        let ctx = Ctx::new(Arc::new(AtomicBool::new(false)), move |pct, msg| {
+            sink.lock().unwrap().push((pct, msg.to_string()));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let args = CopyArgs {
+            out_dir: dir.path(),
+            area: None,
+            tracks: &[],
+            container: DsdContainer::Dsf,
+            lookup: true,
+            existing: Existing::default(),
+            key: &key,
+        };
+        let out = copy(&Ps3Source::new(&host, port), &args, true, &ctx).unwrap();
+        sim.stop();
+        lookup::cancel(&key);
+        assert_eq!(out.outputs.len(), 3);
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0], (0.0, "Copying…".to_string()), "{seen:?}");
+        assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "the bar went back: {seen:?}");
+        // the message of a later track keeps what the tracks before it reached
+        let tracks: Vec<f64> = seen.iter().filter(|(_, m)| m.starts_with("Track ")).map(|(p, _)| *p).collect();
+        assert!(tracks[0] >= 50.0 && tracks.iter().any(|p| *p > 50.0), "{seen:?}");
+        // `TrackStart` counts from 1
+        assert!(!seen.iter().any(|(_, m)| m.starts_with("Track 4 of 3")), "{seen:?}");
+        assert_eq!(seen.last().unwrap().0, 100.0);
+    }
 }
