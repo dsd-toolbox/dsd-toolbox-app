@@ -226,13 +226,7 @@ impl Live {
 
 impl Live {
     /// One POST; the status, the `WWW-Authenticate` header and the (capped) body.
-    fn post_once(
-        &self,
-        url: &str,
-        body: &[u8],
-        authorization: Option<&str>,
-        o: &GetOptions<'_>,
-    ) -> Result<(u16, Option<String>, Vec<u8>), MbError> {
+    fn post_once(&self, url: &str, body: &[u8], authorization: Option<&str>, o: &GetOptions<'_>) -> Result<PostAnswer, MbError> {
         let mut req = self
             .agent
             .post(url)
@@ -318,39 +312,54 @@ impl Fetch for Live {
         if !is_musicbrainz(url) || host_of(url).is_none() {
             return err("refusing to send credentials to a host that is not musicbrainz.org");
         }
-        let uri = url
-            .strip_prefix("https://")
-            .and_then(|r| r.find('/').map(|i| &r[i..]))
-            .unwrap_or("/");
-        const RETRIES: u32 = 4;
-        for attempt in 0..RETRIES {
+        post_exchange(url, auth, |authorization| {
             throttle(url);
-            let (status, challenge, text) = self.post_once(url, body, None, o)?;
-            let (status, text) = if status == 401 {
-                let Some(ch) = challenge else {
-                    return err("MusicBrainz asked for a login without a digest challenge");
-                };
-                let header = crate::digest::authorization(&ch, auth, "POST", uri)?;
-                throttle(url);
-                let (s, _, t) = self.post_once(url, body, Some(&header), o)?;
-                (s, t)
-            } else {
-                (status, text)
+            self.post_once(url, body, authorization, o)
+        })
+    }
+}
+
+/// The answer to one POST: the status, the `WWW-Authenticate` header and the body.
+type PostAnswer = (u16, Option<String>, Vec<u8>);
+
+/// The requests of one submission: the first without credentials, then, after a 401 with a digest
+/// challenge, the same again with the `Authorization` header; 429 and 503 are waited out. `send`
+/// makes one POST with the header it is given.
+fn post_exchange(
+    url: &str,
+    auth: &Credentials,
+    mut send: impl FnMut(Option<&str>) -> Result<PostAnswer, MbError>,
+) -> Result<Vec<u8>, MbError> {
+    let uri = url
+        .strip_prefix("https://")
+        .and_then(|r| r.find('/').map(|i| &r[i..]))
+        .unwrap_or("/");
+    const RETRIES: u32 = 4;
+    for attempt in 0..RETRIES {
+        let (status, challenge, text) = send(None)?;
+        let (status, text) = if status == 401 {
+            let Some(ch) = challenge else {
+                return err("MusicBrainz asked for a login without a digest challenge");
             };
-            match status {
-                200..=299 => return Ok(text),
-                401 => return err("MusicBrainz refused the user name or password"),
-                429 | 503 if attempt + 1 < RETRIES => {
-                    std::thread::sleep(Duration::from_secs(1 << (attempt + 1)));
-                }
-                code => {
-                    let why = String::from_utf8_lossy(&text);
-                    return err(format!("HTTP {code} from MusicBrainz: {}", short(why.trim())));
-                }
+            let header = crate::digest::authorization(&ch, auth, "POST", uri)?;
+            let (s, _, t) = send(Some(&header))?;
+            (s, t)
+        } else {
+            (status, text)
+        };
+        match status {
+            200..=299 => return Ok(text),
+            401 => return err("MusicBrainz refused the user name or password"),
+            429 | 503 if attempt + 1 < RETRIES => {
+                std::thread::sleep(Duration::from_secs(1 << (attempt + 1)));
+            }
+            code => {
+                let why = String::from_utf8_lossy(&text);
+                return err(format!("HTTP {code} from MusicBrainz: {}", short(why.trim())));
             }
         }
-        err("giving up on the submission")
     }
+    err("giving up on the submission")
 }
 
 /// Recorded responses by URL, for tests; and the record of what a client asked for. A URL that was
@@ -1190,6 +1199,97 @@ mod tests {
         assert!(!host_allowed("https://archive.org:8443/x", h));
         assert!(!host_allowed("http://archive.org/x", h));
         assert!(!host_allowed("https://archive.org\\@evil/x", h));
+    }
+
+    const OPTIONS: GetOptions<'static> = GetOptions {
+        accept: "application/xml",
+        limit: 1 << 16,
+        deadline: Duration::from_secs(5),
+        redirect_hosts: None,
+    };
+    const POST_URL: &str = "https://musicbrainz.org/ws/2/recording/?client=test-1";
+
+    fn tester() -> Credentials {
+        Credentials {
+            user: "tester".into(),
+            password: "hunter2".into(),
+        }
+    }
+
+    /// Runs [`post_exchange`] against canned answers: its result and the `Authorization` header of
+    /// each request made. A request beyond the canned answers fails the test.
+    fn exchange(answers: &[(u16, Option<&str>, &str)]) -> (Result<Vec<u8>, MbError>, Vec<Option<String>>) {
+        let mut sent = Vec::new();
+        let r = post_exchange(POST_URL, &tester(), |authorization| {
+            let (status, challenge, body) = answers[sent.len()];
+            sent.push(authorization.map(str::to_string));
+            Ok((status, challenge.map(str::to_string), body.as_bytes().to_vec()))
+        });
+        (r, sent)
+    }
+
+    #[test]
+    fn credentials_are_refused_to_any_other_host() {
+        // Every one of these returns before a request is made: nothing here reaches the network.
+        for url in [
+            "https://example.org/ws/2/recording/",
+            "http://musicbrainz.org/ws/2/recording/",
+            "https://musicbrainz.org.example/ws/2/recording/",
+            "https://evilmusicbrainz.org/ws/2/recording/",
+            "https://user@musicbrainz.org/ws/2/recording/",
+            "https://musicbrainz.org@example.org/ws/2/recording/",
+            "https://musicbrainz.org:8443/ws/2/recording/",
+            "https://example.org/musicbrainz.org/",
+            "musicbrainz.org/ws/2/recording/",
+            "",
+        ] {
+            let e = Live::new().post(url, b"<x/>", &tester(), &OPTIONS).unwrap_err().to_string();
+            assert_eq!(e, "refusing to send credentials to a host that is not musicbrainz.org", "{url}");
+        }
+        assert!(is_musicbrainz(POST_URL));
+        assert!(is_musicbrainz("https://beta.musicbrainz.org/ws/2/recording/"));
+    }
+
+    #[test]
+    fn a_digest_challenge_is_answered_with_a_second_request() {
+        let (r, sent) = exchange(&[
+            (401, Some("Digest realm=\"musicbrainz.org\", nonce=\"abc\""), "login"),
+            (200, None, "OK"),
+        ]);
+        assert_eq!(r.unwrap(), b"OK");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], None, "the first request carries no credentials");
+        let header = sent[1].as_deref().unwrap();
+        let uri = "/ws/2/recording/?client=test-1";
+        let response = crate::digest::response(&tester(), "musicbrainz.org", "POST", uri, "abc", None, "", "");
+        assert!(header.starts_with("Digest username=\"tester\""), "{header}");
+        assert!(header.contains(&format!("uri=\"{uri}\"")), "{header}");
+        assert!(header.contains(&format!("response=\"{response}\"")), "{header}");
+        assert!(!header.contains("hunter2"), "{header}");
+    }
+
+    #[test]
+    fn a_second_401_is_a_refused_login() {
+        let ch = Some("Digest realm=\"musicbrainz.org\", nonce=\"abc\", qop=\"auth\"");
+        let (r, sent) = exchange(&[(401, ch, ""), (401, ch, "")]);
+        assert_eq!(r.unwrap_err().to_string(), "MusicBrainz refused the user name or password");
+        assert_eq!(sent.len(), 2);
+    }
+
+    #[test]
+    fn no_credentials_without_a_digest_challenge() {
+        for challenge in [None, Some("Basic realm=\"musicbrainz.org\"")] {
+            let (r, sent) = exchange(&[(401, challenge, "")]);
+            assert!(r.is_err(), "{challenge:?}");
+            assert_eq!(sent, [None], "{challenge:?}");
+        }
+    }
+
+    #[test]
+    fn a_redirect_answer_is_an_error() {
+        let (r, sent) = exchange(&[(302, None, "moved")]);
+        assert_eq!(r.unwrap_err().to_string(), "HTTP 302 from MusicBrainz: moved");
+        assert_eq!(sent, [None]);
     }
 
     #[test]
