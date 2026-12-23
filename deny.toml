@@ -52,10 +52,11 @@ skip = [
 wildcards = "allow"
 # Crates we chose against, one per job, so a second implementation cannot come back unnoticed. Each entry says why.
 deny = [
-    # FLAC reading: symphonia (Upsample input). FLAC writing: flac-codec. claxon is a test oracle in dsd-toolbox-core
-    # (dev-dependency) and is still pulled by dsd-upsample 0.2.0 through dsd2pcm 0.1 (its FLAC input and salvage of damaged
-    # files). Any other crate that depends on it fails here; remove the dsd2pcm wrapper when dsd-upsample drops it.
-    { crate = "claxon", wrappers = ["dsd2pcm", "dsd-toolbox-core"], reason = "FLAC reading: symphonia; claxon only as a test oracle and inside dsd2pcm" },
+    # FLAC writing: flac-codec. FLAC input of Upsample: dsd-upsample 0.2.0 reads it itself, with claxon through
+    # dsd2pcm 0.1 (it also salvages damaged files). claxon is otherwise only a test oracle in dsd-toolbox-core
+    # (dev-dependency). Any other crate that depends on it fails here; wrappers match by name only, so the `features`
+    # entry below covers dsd2pcm 0.2. Remove the dsd2pcm wrapper when dsd-upsample drops claxon.
+    { crate = "claxon", wrappers = ["dsd2pcm", "dsd-toolbox-core"], reason = "only as a test oracle and inside dsd2pcm 0.1 (dsd-upsample FLAC input)" },
     # Other FLAC and AIFF/WAV codecs we do not use next to flac-codec, symphonia and dsd2pcm::wav.
     { crate = "libflac-sys", reason = "FLAC writing: flac-codec (Rust only, no C library)" },
     { crate = "flac-bound", reason = "FLAC writing: flac-codec (Rust only, no C library)" },
@@ -66,6 +67,10 @@ deny = [
     { crate = "ffmpeg-next", reason = "no FFmpeg (one Rust toolchain, one licence story)" },
     { crate = "ffmpeg-sys-next", reason = "no FFmpeg (one Rust toolchain, one licence story)" },
     { crate = "rodio", reason = "no second audio decode stack beside symphonia" },
+]
+# The app's own dsd2pcm must not get its default `flac` feature (claxon) back.
+features = [
+    { crate = "dsd2pcm@0.2", deny = ["flac"], reason = "the app reads no FLAC through dsd2pcm 0.2" },
 ]
 
 [sources]
