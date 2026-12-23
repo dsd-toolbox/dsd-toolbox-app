@@ -221,8 +221,29 @@ impl Disc {
         self.row = rows[j];
     }
 
+    /// How many choices the Area row has: each area of the disc, and "Both" when it has two.
+    pub fn area_choices(&self) -> usize {
+        match self.info.as_ref().map_or(0, |i| i.area_names.len()) {
+            n if n > 1 => n + 1,
+            n => n,
+        }
+    }
+    /// The chosen area; "Both" after the last one.
     pub fn area_name(&self) -> Option<&str> {
-        self.info.as_ref().and_then(|i| i.area_names.get(self.area)).map(|s| s.as_str())
+        let names = &self.info.as_ref()?.area_names;
+        match names.get(self.area) {
+            Some(n) => Some(n),
+            None if names.len() > 1 => Some("Both"),
+            None => None,
+        }
+    }
+    /// What the copy is asked for: by name, since a disc can have a multichannel area alone.
+    pub fn area_pick(&self) -> AreaPick {
+        match self.area_name() {
+            Some("Both") => AreaPick::Both,
+            Some("Multichannel") => AreaPick::Multichannel,
+            _ => AreaPick::Stereo,
+        }
     }
     pub fn source(&self) -> Result<DiscSource, String> {
         if self.ps3 {
@@ -370,7 +391,7 @@ impl Model {
                 source,
                 out_dir: self.out_dir.clone(),
                 format: self.disc.fmt,
-                area: self.disc.area,
+                area: self.disc.area_pick(),
             };
             self.disc.copy_ms = 0;
             self.disc.note.clear();

@@ -19,6 +19,14 @@ pub struct TrackInfo {
     pub len: String,
 }
 
+/// The areas a copy takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AreaPick {
+    Stereo,
+    Multichannel,
+    Both,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiscInfo {
     pub title: String,
@@ -56,7 +64,7 @@ pub enum Job {
         source: DiscSource,
         out_dir: String,
         format: usize,
-        area: usize,
+        area: AreaPick,
     },
     Measure {
         converter: usize,
