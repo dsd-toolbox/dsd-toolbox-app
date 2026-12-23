@@ -23,4 +23,6 @@ serde_json.workspace = true
 dsd-toolbox-core = { path = "../../../crates/core" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Only for the portal call of open_folder.rs; the versions and features notify-rust already brings.
 zbus.workspace = true
+futures-lite.workspace = true

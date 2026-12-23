@@ -27,13 +27,7 @@ where
     path_exists(std::path::Path::new("/.flatpak-info")) || env_var("FLATPAK_ID").is_some_and(|v| !v.is_empty())
 }
 
-#[cfg(any(target_os = "linux", test))]
-fn portal_request_path(unique_name: &str, token: &str) -> String {
-    let sender = unique_name.trim_start_matches(':').replace('.', "_");
-    format!("/org/freedesktop/portal/desktop/request/{sender}/{token}")
-}
-
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn option_safe_arg(path: &std::path::Path) -> std::ffi::OsString {
     use std::os::unix::ffi::OsStrExt;
     let raw = path.as_os_str();
@@ -75,14 +69,20 @@ pub fn open_folder(path: &str) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::*;
+    use futures_lite::{Stream, StreamExt};
     use std::collections::HashMap;
     use std::os::fd::OwnedFd;
     use std::path::Path;
     use std::process::{Command, Stdio};
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
+    use zbus::message::Type;
+    use zbus::{Connection, MatchRule, Message, MessageStream};
 
-    static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
+    const BUS_NAME: &str = "org.freedesktop.DBus";
+    const BUS_PATH: &str = "/org/freedesktop/DBus";
+    const PORTAL_NAME: &str = "org.freedesktop.portal.Desktop";
+    const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+    const REQUEST_INTERFACE: &str = "org.freedesktop.portal.Request";
 
     pub fn open_folder(dir: &Path) -> Result<(), String> {
         let meta = std::fs::metadata(dir).map_err(|e| format!("Folder is not accessible: {e}"))?;
@@ -97,59 +97,101 @@ mod platform {
         })
     }
 
-    fn next_handle_token() -> String {
-        let seq = TOKEN_SEQ.fetch_add(1, Ordering::Relaxed);
-        format!("dsdtb_{}_{}", std::process::id(), seq)
-    }
-
     fn open_with_portal(dir: &Path) -> Result<(), String> {
         // Open the folder descriptor first and verify it is a directory on the opened fd.
         let file = std::fs::File::open(dir).map_err(|e| format!("cannot open folder: {e}"))?;
         if !file.metadata().map_err(|e| format!("cannot inspect folder: {e}"))?.is_dir() {
             return Err("path is not a folder".into());
         }
-        let fd = zbus::zvariant::Fd::from(OwnedFd::from(file));
-        let conn = zbus::blocking::Connection::session().map_err(|e| format!("session bus unavailable: {e}"))?;
-        let unique = conn.unique_name().ok_or_else(|| "session bus has no unique name".to_string())?;
-        let token = next_handle_token();
-        let req_path = portal_request_path(unique.as_str(), &token);
+        zbus::block_on(ask_portal(file.into()))
+    }
 
-        let rule = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .interface("org.freedesktop.portal.Request")
-            .map_err(|e| e.to_string())?
-            .member("Response")
-            .map_err(|e| e.to_string())?
-            .path(req_path.as_str())
-            .map_err(|e| e.to_string())?
-            .build();
-        // Subscribe before calling OpenFile so the Response signal cannot race ahead of us.
-        let mut responses = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(1))
-            .map_err(|e| format!("cannot watch portal response: {e}"))?;
+    async fn ask_portal(folder: OwnedFd) -> Result<(), String> {
+        let conn = Connection::session().await.map_err(|e| format!("session bus unavailable: {e}"))?;
+        // One unfiltered stream, made before the call: it holds the portal's answer and the loss of the portal in
+        // the order the bus sent them, even when they arrive before the reply that names the request.
+        let messages = MessageStream::from(&conn);
+        for rule in [response_rule(), portal_owner_rule()] {
+            let rule = rule.map_err(|e| e.to_string())?.to_string();
+            conn.call_method(Some(BUS_NAME), BUS_PATH, Some(BUS_NAME), "AddMatch", &rule)
+                .await
+                .map_err(|e| format!("cannot watch the portal: {e}"))?;
+        }
 
-        let mut options: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
-        options.insert("handle_token", zbus::zvariant::Value::from(token.as_str()));
-
+        let options: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
         let reply = conn
             .call_method(
-                Some("org.freedesktop.portal.Desktop"),
-                "/org/freedesktop/portal/desktop",
+                Some(PORTAL_NAME),
+                PORTAL_PATH,
                 Some("org.freedesktop.portal.OpenURI"),
                 "OpenFile",
-                &("", fd, options),
+                &("", zbus::Fd::from(folder), options),
             )
+            .await
             .map_err(|e| format!("OpenURI.OpenFile failed: {e}"))?;
-        let _handle: zbus::zvariant::OwnedObjectPath = reply.body().deserialize().map_err(|e| format!("unexpected portal reply: {e}"))?;
+        let request: zbus::OwnedObjectPath = reply.body().deserialize().map_err(|e| format!("unexpected portal reply: {e}"))?;
+        let header = reply.header();
+        let portal = header.sender().ok_or("portal reply has no sender")?;
+        wait_for_answer(messages, request.as_str(), portal.as_str()).await
+    }
 
-        let msg = responses
-            .next()
-            .ok_or_else(|| "portal closed without responding".to_string())?
-            .map_err(|e| format!("portal response error: {e}"))?;
-        let (code, _results): (u32, HashMap<String, zbus::zvariant::OwnedValue>) =
-            msg.body().deserialize().map_err(|e| format!("unexpected portal response: {e}"))?;
-        match code {
-            0 | 1 => Ok(()),
-            other => Err(format!("portal refused request (code {other})")),
+    fn response_rule() -> zbus::Result<MatchRule<'static>> {
+        MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(PORTAL_NAME)
+            .interface(REQUEST_INTERFACE)
+            .member("Response")
+            .build()
+    }
+
+    fn portal_owner_rule() -> zbus::Result<MatchRule<'static>> {
+        MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(BUS_NAME)
+            .interface(BUS_NAME)
+            .member("NameOwnerChanged")
+            .arg(0, PORTAL_NAME)
+            .build()
+    }
+
+    /// Waits until the portal answers `request` or goes away. There is no time limit: the portal may be showing
+    /// an application chooser, which stays open for as long as the user likes.
+    pub(super) async fn wait_for_answer<S>(mut messages: S, request: &str, portal: &str) -> Result<(), String>
+    where
+        S: Stream<Item = zbus::Result<Message>> + Unpin,
+    {
+        while let Some(msg) = messages.next().await {
+            let msg = msg.map_err(|e| format!("session bus error: {e}"))?;
+            if let Some(answer) = portal_answer(&msg, request, portal) {
+                return answer;
+            }
+        }
+        Err("session bus closed before the portal answered".into())
+    }
+
+    /// What `msg` says about our request, or `None` when it is about something else. `portal` is the unique name
+    /// that took the request; a portal that starts or restarts before that is not a loss.
+    fn portal_answer(msg: &Message, request: &str, portal: &str) -> Option<Result<(), String>> {
+        if msg.message_type() != Type::Signal {
+            return None;
+        }
+        let header = msg.header();
+        let sender = header.sender()?.as_str();
+        let interface = header.interface()?.as_str();
+        let body = msg.body();
+        match header.member()?.as_str() {
+            "Response" if interface == REQUEST_INTERFACE && sender == portal && header.path()?.as_str() == request => {
+                Some(match body.deserialize::<(u32, HashMap<String, zbus::OwnedVariant>)>() {
+                    Ok((0 | 1, _)) => Ok(()),
+                    Ok((code, _)) => Err(format!("portal refused request (code {code})")),
+                    Err(e) => Err(format!("unexpected portal response: {e}")),
+                })
+            }
+            "NameOwnerChanged" if interface == BUS_NAME && sender == BUS_NAME => {
+                let (name, old_owner, _new_owner): (&str, &str, &str) = body.deserialize().ok()?;
+                (name == PORTAL_NAME && old_owner == portal).then(|| Err("portal went away before it answered".into()))
+            }
+            _ => None,
         }
     }
 
@@ -252,14 +294,7 @@ mod tests {
         assert!(err.contains("PortalOpenFile boom"));
     }
 
-    #[test]
-    fn portal_request_path_formats_sender_and_token() {
-        assert_eq!(
-            portal_request_path(":1.42", "dsdtb_7_1"),
-            "/org/freedesktop/portal/desktop/request/1_42/dsdtb_7_1"
-        );
-    }
-
+    #[cfg(unix)]
     #[test]
     fn dash_leading_path_is_option_safe() {
         assert_eq!(option_safe_arg(Path::new("-music")), std::ffi::OsStr::new("./-music"));
@@ -282,6 +317,90 @@ mod tests {
         let res = platform::open_folder(&tmp);
         let _ = std::fs::remove_file(&tmp);
         assert!(res.is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    mod portal_wait {
+        use super::super::platform::wait_for_answer;
+        use futures_lite::{stream, StreamExt};
+        use std::collections::HashMap;
+        use zbus::Message;
+
+        const REQUEST: &str = "/org/freedesktop/portal/desktop/request/1_42/t1";
+        const PORTAL: &str = ":1.7";
+
+        fn response(sender: &str, path: &str, code: u32) -> Message {
+            Message::signal(path, "org.freedesktop.portal.Request", "Response")
+                .sender(sender)
+                .build(&(code, HashMap::<&str, zbus::Variant<'_>>::new()))
+                .unwrap()
+        }
+
+        fn owner_changed(name: &str, old: &str, new: &str) -> Message {
+            Message::signal("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged")
+                .sender("org.freedesktop.DBus")
+                .build(&(name, old, new))
+                .unwrap()
+        }
+
+        /// The result after `messages` on a bus that then stays open and silent; `None` when still waiting.
+        fn wait(messages: Vec<Message>) -> Option<Result<(), String>> {
+            let messages = stream::iter(messages.into_iter().map(Ok)).chain(stream::pending());
+            zbus::block_on(futures_lite::future::poll_once(wait_for_answer(messages, REQUEST, PORTAL)))
+        }
+
+        #[test]
+        fn portal_that_goes_away_ends_the_wait() {
+            let gone = wait(vec![owner_changed("org.freedesktop.portal.Desktop", PORTAL, "")]);
+            assert!(gone.unwrap().unwrap_err().contains("went away"));
+            let replaced = wait(vec![owner_changed("org.freedesktop.portal.Desktop", PORTAL, ":1.9")]);
+            assert!(replaced.unwrap().is_err());
+        }
+
+        #[test]
+        fn portal_started_by_the_call_is_not_a_loss() {
+            let start = || {
+                vec![
+                    owner_changed("org.freedesktop.portal.Desktop", ":1.5", ""),
+                    owner_changed("org.freedesktop.portal.Desktop", "", PORTAL),
+                ]
+            };
+            assert_eq!(wait(start()), None);
+            let mut answered = start();
+            answered.push(response(PORTAL, REQUEST, 0));
+            assert_eq!(wait(answered), Some(Ok(())));
+        }
+
+        #[test]
+        fn answer_sent_before_the_portal_leaves_counts() {
+            let messages = vec![
+                response(PORTAL, REQUEST, 0),
+                owner_changed("org.freedesktop.portal.Desktop", PORTAL, ""),
+            ];
+            assert_eq!(wait(messages), Some(Ok(())));
+        }
+
+        #[test]
+        fn response_codes_are_reported() {
+            assert_eq!(wait(vec![response(PORTAL, REQUEST, 1)]), Some(Ok(())));
+            assert!(wait(vec![response(PORTAL, REQUEST, 2)]).unwrap().is_err());
+        }
+
+        #[test]
+        fn other_requests_senders_and_names_are_ignored() {
+            let messages = vec![
+                response(PORTAL, "/org/freedesktop/portal/desktop/request/1_43/t1", 2),
+                response(":1.66", REQUEST, 2),
+                owner_changed("org.freedesktop.Notifications", PORTAL, ""),
+            ];
+            assert_eq!(wait(messages), None);
+        }
+
+        #[test]
+        fn closed_bus_ends_the_wait() {
+            let end = zbus::block_on(wait_for_answer(stream::empty(), REQUEST, PORTAL));
+            assert!(end.unwrap_err().contains("bus closed"));
+        }
     }
 
     /// Strips `//` comments, `/* ... */` comments, and blocks directly annotated with
