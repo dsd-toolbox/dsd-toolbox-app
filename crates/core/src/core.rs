@@ -342,6 +342,9 @@ impl Core {
 
     /// The same for a disc in a PS3.
     pub fn lookup_ps3(&self, host: &str, port: u16) {
+        if ps3::check_address(host, port).is_err() {
+            return; // the listing already said why
+        }
         self.start_lookup(engine::lookup::Source::Ps3(host.to_string(), port));
     }
 
@@ -371,9 +374,7 @@ impl Core {
         Ok(ExistingCheck {
             total: paths.len(),
             existing: paths.iter().filter(|p| p.exists()).count(),
-            folder: paths
-                .first()
-                .and_then(|p| p.parent())
+            folder: engine::disc::common_folder(paths.iter().map(PathBuf::as_path))
                 .map(|d| d.display().to_string())
                 .unwrap_or_default(),
         })
@@ -398,6 +399,7 @@ impl Core {
 
     /// Lists the disc in a PS3 (areas and tracks), through the Rust SACD Ripper client.
     pub fn probe_ps3(&self, host: &str, port: u16) -> Result<DiscInfo, String> {
+        ps3::check_address(host, port)?;
         self.inner.ps3.probe(host, port).map_err(|e| e.to_string())
     }
 
@@ -435,7 +437,10 @@ fn run_engine(spec: &JobSpec, ctx: &Ctx, ps3: &dyn Ps3Backend) -> Result<EngineO
         JobSpec::Convert(s) => engine::convert::run(s, ctx),
         JobSpec::Upsample(s) => engine::upsample::run(s, ctx),
         JobSpec::DiscIso(s) => engine::iso::run(s, ctx),
-        JobSpec::DiscPs3(s) => ps3.copy(s, ctx),
+        JobSpec::DiscPs3(s) => {
+            ps3::check_address(&s.host, s.port).map_err(EngineError::Failed)?;
+            ps3.copy(s, ctx)
+        }
         JobSpec::Measure(s) => engine::measure::run(s, ctx),
         JobSpec::Analyse(s) => engine::analyse::run(s, ctx),
     }

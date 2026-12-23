@@ -152,7 +152,7 @@ fn input_line<'a>(th: &Th, label: &'a str, e: &LineEdit, active: bool) -> Line<'
 }
 
 fn draw_ps3(f: &mut Frame, e: &Ps3Edit, th: &Th, area: Rect) {
-    let r = center(area, 50, 8);
+    let r = center(area, 50, 10);
     f.render_widget(Clear, r);
     let blk = th.block(th.accent()).title(" PS3 / SACD Ripper ");
     let inner = blk.inner(r);
@@ -167,6 +167,8 @@ fn draw_ps3(f: &mut Frame, e: &Ps3Edit, th: &Th, area: Rect) {
                 th.dim(),
             ),
             Line::styled("Enter connect   Esc cancel", th.dim()),
+            Line::styled("No password or encryption: use it only on a", th.dim()),
+            Line::styled("network you trust.", th.dim()),
         ]),
         inner,
     );
@@ -527,7 +529,7 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         let shown: Vec<&TrackInfo> = info
             .tracks
             .iter()
-            .filter(|t| info.area_names.len() < 2 || Some(t.area.as_str()) == d.area_name())
+            .filter(|t| info.area_names.len() < 2 || d.area_name() == Some("Both") || Some(t.area.as_str()) == d.area_name())
             .collect();
         let mut lines = vec![Line::styled(info.title.clone(), th.bold())];
         if !info.areas.is_empty() {
@@ -537,7 +539,9 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
             lines.push(kv(
                 th,
                 "Tracks",
-                Span::raw(if info.area_names.len() > 1 {
+                Span::raw(if d.area_name() == Some("Both") {
+                    format!("{} in both areas", shown.len())
+                } else if info.area_names.len() > 1 {
                     format!("{} in {}", shown.len(), d.area_name().unwrap_or(""))
                 } else {
                     shown.len().to_string()
