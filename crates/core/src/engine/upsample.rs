@@ -16,8 +16,9 @@ pub fn output_path(spec: &UpsampleSpec) -> PathBuf {
 
 /// Files dsd-upsample reads itself.
 const NATIVE: [&str; 5] = ["dsf", "dff", "dsd", "wav", "flac"];
-/// Files decoded here with symphonia first (DEDUP: dsd_measure::aiff reads AIFF too; a shared audio-reader crate
-/// should own all PCM input).
+/// Files decoded here with symphonia first (AIFF included; WAV and FLAC are in `NATIVE`). The vendored
+/// `dsd_measure::aiff` is used only inside dsd-measure's own content analysis and goes when that crate is published
+/// with a reader we can share.
 pub const DECODED: [&str; 8] = ["aif", "aiff", "m4a", "mp4", "mp3", "aac", "ogg", "oga"];
 
 fn decode_to_wav(input: &std::path::Path, tmp: &std::path::Path, ctx: &Ctx) -> Result<(), EngineError> {

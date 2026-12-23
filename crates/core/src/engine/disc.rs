@@ -133,6 +133,7 @@ fn options_for(a: &CopyArgs, ctx: &Ctx, dry_run: bool) -> Options {
         output_dir: a.out_dir.to_path_buf(),
         areas: match a.area {
             Some(AreaChoice::Multichannel) => Areas::Multichannel,
+            Some(AreaChoice::Both) => Areas::Both,
             _ => Areas::Stereo,
         },
         tracks: a.tracks.to_vec(),
@@ -172,6 +173,20 @@ fn options_for(a: &CopyArgs, ctx: &Ctx, dry_run: bool) -> Options {
         }
     }
     options
+}
+
+/// The deepest folder that holds all the files: the album folder, or the one above it when both
+/// areas were copied.
+pub fn common_folder<'a>(mut files: impl Iterator<Item = &'a Path>) -> Option<PathBuf> {
+    let mut folder = files.next()?.parent()?.to_path_buf();
+    for f in files {
+        while !f.starts_with(&folder) {
+            if !folder.pop() {
+                return None;
+            }
+        }
+    }
+    Some(folder)
 }
 
 /// The files a copy would write, with the same names (and the same lookup) as the copy.
@@ -228,11 +243,8 @@ pub fn copy(source: &dyn DiscSource, a: &CopyArgs, network: bool, ctx: &Ctx) -> 
             map_err(e)
         }
     })?;
-    let folder = report
-        .planned
-        .first()
-        .and_then(|p| p.path.parent())
-        .unwrap_or(a.out_dir)
+    let folder = common_folder(report.planned.iter().map(|p| p.path.as_path()))
+        .unwrap_or_else(|| a.out_dir.to_path_buf())
         .display()
         .to_string();
     let summary = Summary {
@@ -337,5 +349,13 @@ mod tests {
         // `TrackStart` counts from 1
         assert!(!seen.iter().any(|(_, m)| m.starts_with("Track 4 of 3")), "{seen:?}");
         assert_eq!(seen.last().unwrap().0, 100.0);
+    }
+
+    #[test]
+    fn the_folder_of_two_areas_is_the_one_above_both() {
+        let of = |v: &[&str]| common_folder(v.iter().map(Path::new)).map(|p| p.display().to_string());
+        assert_eq!(of(&["o/A/X [SACD]/01.dsf", "o/A/X [SACD]/02.dsf"]).as_deref(), Some("o/A/X [SACD]"));
+        assert_eq!(of(&["o/A/X [SACD]/01.dsf", "o/A/X [SACD 5.1]/01.dsf"]).as_deref(), Some("o/A"));
+        assert_eq!(of(&[]), None);
     }
 }
