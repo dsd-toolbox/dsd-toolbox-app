@@ -302,6 +302,42 @@ mod tests {
     }
 
     #[test]
+    fn a_ps3_address_with_a_path_or_scheme_is_not_taken() {
+        for bad in ["http://ps3", "ps3/disc", "ps3:2002"] {
+            let mut app = fake_app();
+            k(&mut app, "te");
+            if let crate::app::Overlay::Ps3(e) = &mut app.overlay {
+                e.host.set(bad);
+            }
+            k(&mut app, "\n");
+            assert!(matches!(app.overlay, crate::app::Overlay::Ps3(_)), "{bad}");
+            assert_eq!(app.model.disc.host, "", "{bad}");
+            assert!(app.model.disc.connecting.is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_area_row_offers_both_and_asks_by_name() {
+        use crate::engine::{fake_disc, AreaPick};
+        let mut app = fake_app();
+        app.model.disc.info = Some(fake_disc());
+        let mut picks = vec![app.model.disc.area_pick()];
+        for _ in 0..3 {
+            k(&mut app, "a");
+            picks.push(app.model.disc.area_pick());
+        }
+        use AreaPick::*;
+        assert_eq!(picks, [Stereo, Multichannel, Both, Stereo]);
+        // a disc with a multichannel area alone: that area is copied, not the missing stereo one
+        let mut d = fake_disc();
+        d.area_names = vec!["Multichannel".into()];
+        app.model.disc.info = Some(d);
+        app.model.disc.area = 0;
+        k(&mut app, "a");
+        assert_eq!(app.model.disc.area_pick(), Multichannel);
+    }
+
+    #[test]
     fn ascii_dump_has_no_non_ascii() {
         use ratatui::backend::TestBackend;
         let mut app = crate::build_app(Box::new(FakeEngine::new()), &[], true);

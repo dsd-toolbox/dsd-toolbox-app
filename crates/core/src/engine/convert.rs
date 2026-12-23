@@ -230,8 +230,8 @@ fn write_wav(rd: &mut WavReader<BufReader<File>>, part: &Path, bits: u32, ctx: &
     w.into_inner().flush().map_err(EngineError::failed)
 }
 
-// DEDUP: AIFF is read by dsd_measure::aiff::read_aiff; the writer here belongs beside it in a shared audio-file
-// crate (also WAV via dsd2pcm::wav and FLAC/ALAC output, which dsd-measure's encodefile will need too).
+// AIFF is read with symphonia (Upsample) and, inside dsd-measure only, by its own reader; this is the only AIFF
+// writer. It belongs in a shared audio-file crate (also WAV via dsd2pcm::wav and FLAC/ALAC output, which dsd-measure's encodefile will need too).
 /// 80-bit IEEE extended, as AIFF stores the sample rate.
 fn extended(rate: u32) -> [u8; 10] {
     let e = 31 - rate.leading_zeros();

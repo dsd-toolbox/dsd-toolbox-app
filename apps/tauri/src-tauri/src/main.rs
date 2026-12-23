@@ -364,6 +364,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_page_has_a_policy_that_stops_inline_script() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().expect("a content security policy is set");
+        let directives: Vec<&str> = csp.split(';').map(str::trim).collect();
+        assert!(directives.contains(&"default-src 'self'"));
+        // Without a script-src of its own, script falls back to default-src: only the app's own files run.
+        assert!(!csp.contains("script-src") && !csp.contains("unsafe-eval"));
+    }
+
+    #[test]
     fn the_portal_answer_is_read() {
         assert_eq!(parse_scale("(<<1.25>>,)\n"), Some(1.25));
         assert_eq!(parse_scale("(<<1.0>>,)"), Some(1.0));

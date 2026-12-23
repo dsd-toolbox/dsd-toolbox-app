@@ -72,6 +72,7 @@ fn area_name(a: c::AreaChoice) -> &'static str {
     match a {
         c::AreaChoice::Stereo => "Stereo",
         c::AreaChoice::Multichannel => "Multichannel",
+        c::AreaChoice::Both => "Both",
     }
 }
 
@@ -170,10 +171,11 @@ impl Engine for CoreEngine {
                 area,
             } => {
                 let lookup = self.lookup;
-                let area = match area {
-                    1 => Some(c::AreaChoice::Multichannel),
-                    _ => Some(c::AreaChoice::Stereo),
-                };
+                let area = Some(match area {
+                    AreaPick::Stereo => c::AreaChoice::Stereo,
+                    AreaPick::Multichannel => c::AreaChoice::Multichannel,
+                    AreaPick::Both => c::AreaChoice::Both,
+                });
                 match source {
                     DiscSource::Iso(p) => c::JobSpec::DiscIso(c::IsoSpec {
                         existing: c::Existing::default(),
