@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DSD Toolbox
+Comment=Convert, upsample and copy DSD audio
+Exec=dsd-toolbox-tauri %f
+Icon=org.dsdtoolbox.DsdToolbox
+Categories=AudioVideo;Audio;
+# "Open With" for disc images; never the default for every ISO. GNOME types .iso as application/vnd.efi.iso.
+MimeType=application/x-cd-image;application/vnd.efi.iso;application/x-iso9660-image;application/x-sacd-image;

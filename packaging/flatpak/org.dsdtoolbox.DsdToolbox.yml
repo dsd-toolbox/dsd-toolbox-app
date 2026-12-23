@@ -1,0 +1,27 @@
+# Manifest for flatpak-builder (untested here; flatpak/build.sh is the tested route and gives the same layout).
+# Expects packaging/stage/bin to hold the prebuilt binaries: run it from the packaging folder.
+app-id: org.dsdtoolbox.DsdToolbox
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: dsd-toolbox-tauri
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --filesystem=xdg-music
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.portal.Desktop
+modules:
+  - name: dsd-toolbox
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 stage/bin/dsd-toolbox-tauri /app/bin/dsd-toolbox-tauri
+      - install -Dm755 stage/bin/dsd-toolbox-tui /app/bin/dsd-toolbox-tui
+      - mkdir -p /app/share/icons && cp -r data/icons/hicolor /app/share/icons/
+      - install -Dm644 data/org.dsdtoolbox.DsdToolbox.desktop /app/share/applications/org.dsdtoolbox.DsdToolbox.desktop
+      - install -Dm644 data/org.dsdtoolbox.DsdToolbox.metainfo.xml /app/share/metainfo/org.dsdtoolbox.DsdToolbox.metainfo.xml
+    sources:
+      - type: dir
+        path: ..

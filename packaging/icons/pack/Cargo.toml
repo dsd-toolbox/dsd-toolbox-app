@@ -1,0 +1,17 @@
+[package]
+name = "icon-pack"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+description = "Packs PNG renders into a Windows .ico and a macOS .icns (part of packaging/icons/make-icons.sh)"
+
+# Standalone: not a member of the app workspace, so the app's lockfile and cargo-deny set stay as they are.
+[workspace]
+
+[dependencies]
+ico = "0.6"
+icns = "0.5"
+
+[profile.release]
+opt-level = 2

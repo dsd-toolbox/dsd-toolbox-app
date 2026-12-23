@@ -1,0 +1,7 @@
+{
+  "desktop_linux_binary": {"bytes": 22154200, "reason": "19 Dec 2026 baseline after flac-codec, sacd crate, dsd-measure and symphonia inputs (was 17.4 MB before)"},
+  "terminal_linux_binary": {"bytes": 11905624, "reason": "19 Dec 2026 baseline, dynamic glibc build (no static build exists yet)"},
+  "flatpak_bundle": {"bytes": 6015464, "reason": "19 Dec 2026 baseline (was 4.6 MB before the sacd crate and dsd-measure)"},
+  "windows_setup_exe": {"bytes": null, "reason": "recorded when the desktop workflow first runs"},
+  "windows_zip": {"bytes": null, "reason": "recorded when the desktop workflow first runs"}
+}

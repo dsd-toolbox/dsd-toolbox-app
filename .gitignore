@@ -1,0 +1,11 @@
+target/
+out/
+packaging/dist/
+packaging/stage/
+.cargo-home/
+*.flatpak
+apps/tui/shots/
+apps/tui/shots-demo/
+fuzz/target/
+fuzz/corpus/
+fuzz/artifacts/

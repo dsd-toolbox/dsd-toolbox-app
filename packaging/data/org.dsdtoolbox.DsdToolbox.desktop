@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=DSD Toolbox
+GenericName=DSD audio toolbox
+Comment=Measure, convert and upsample DSD audio and extract SACD and PS3 images
+Exec=dsd-toolbox-tauri %F
+Icon=org.dsdtoolbox.DsdToolbox
+Terminal=false
+Categories=AudioVideo;Audio;AudioVideoEditing;
+MimeType=audio/x-dsf;audio/x-dff;
+Keywords=DSD;SACD;audio;DSF;DFF;
+StartupWMClass=dsd-toolbox-tauri

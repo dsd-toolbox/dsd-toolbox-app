@@ -1,0 +1,57 @@
+# cargo-deny: advisories, licences, banned and unknown sources.
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+# chrono is flagged unmaintained (all versions); the sacd crate uses it for one local date. Revisit when the
+# crate moves to jiff or time.
+# The zbus family is flagged unmaintained too; reached through tauri-plugin-notification, no safe upgrade exists yet.
+ignore = ["RUSTSEC-2026-0543", "RUSTSEC-2026-0370", "RUSTSEC-2026-0371", "RUSTSEC-2026-0372"]
+
+[licenses]
+version = 2
+# The app is GPL-3.0-or-later; every dependency must be compatible with that.
+allow = [
+    "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0",
+    "Unicode-DFS-2016", "Zlib", "MPL-2.0", "CC0-1.0", "0BSD", "GPL-3.0-or-later", "GPL-3.0-only", "LGPL-3.0-or-later",
+    "BSL-1.0", "CDLA-Permissive-2.0", "OpenSSL",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "deny"
+# Each tolerated duplicate, with its cause. Remove an entry when the cause is gone.
+skip = [
+    # dsd-upsample 0.2.0 depends on dsd2pcm ^0.1.2 while the app uses 0.2.1; goes away with a dsd-upsample release on 0.2.
+    { crate = "dsd2pcm", reason = "dsd-upsample 0.2.0 pins dsd2pcm 0.1" },
+    # sha2 0.10 (dsd-measure, ureq chain, scarletbook) next to 0.11 and the RustCrypto crates under them.
+    { crate = "sha2", reason = "RustCrypto 0.10 and 0.11 generations" },
+    { crate = "digest", reason = "RustCrypto 0.10 and 0.11 generations" },
+    { crate = "block-buffer", reason = "RustCrypto 0.10 and 0.11 generations" },
+    { crate = "crypto-common", reason = "RustCrypto 0.10 and 0.11 generations" },
+    { crate = "cpufeatures", reason = "RustCrypto 0.10 and 0.11 generations" },
+    # Tauri's tree (GTK, zbus notification plugin, windows bindings) brings its own generations.
+    { crate = "zbus", reason = "tauri-plugin-notification and notify-rust" },
+    { crate = "zbus_macros", reason = "tauri-plugin-notification and notify-rust" },
+    { crate = "quick-xml", reason = "tauri and zbus trees" },
+    { crate = "system-deps", reason = "tauri and gtk-rs build scripts" },
+    { crate = "windows-sys", reason = "tauri, wry and dependencies on Windows" },
+    { crate = "windows-link", reason = "tauri, wry and dependencies on Windows" },
+    { crate = "thiserror", reason = "1.x in the tauri tree, 2.x in ours" },
+    { crate = "thiserror-impl", reason = "1.x in the tauri tree, 2.x in ours" },
+    { crate = "syn", reason = "1.x and 2.x proc-macro generations" },
+    { crate = "base64", reason = "ureq and tauri use different generations" },
+    { crate = "getrandom", reason = "several generations across rand, ring and tauri" },
+    { crate = "r-efi", reason = "getrandom generations" },
+    { crate = "hashbrown", reason = "indexmap generations" },
+    { crate = "indexmap", reason = "tauri tree and serde_json" },
+    { crate = "miniz_oxide", reason = "png and flate2 generations" },
+]
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-sacd-image">
+    <comment>SACD disc image</comment>
+    <sub-class-of type="application/x-cd-image"/>
+    <glob pattern="*.iso" weight="10"/>
+    <!-- the master TOC is sector 510 (510 x 2048 = 1044480) -->
+    <magic priority="60">
+      <match type="string" value="SACDMTOC" offset="1044480"/>
+    </magic>
+  </mime-type>
+</mime-info>

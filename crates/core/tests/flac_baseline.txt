@@ -1,0 +1,8 @@
+a_size = 18174675
+a_flac5_size = 18134370
+a_flac8_size = 16067990
+a_time_vs_flac5 = 4.219
+b_size = 19791445
+b_flac5_size = 18126561
+b_flac8_size = 16378740
+b_time_vs_flac5 = 4.142
