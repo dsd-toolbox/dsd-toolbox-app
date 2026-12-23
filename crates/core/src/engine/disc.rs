@@ -151,6 +151,10 @@ fn options_for(a: &CopyArgs, network: bool, ctx: &Ctx, dry_run: bool) -> Options
             Cached::Ready(p) => {
                 options.prefetched = Some(p);
                 options.musicbrainz = false;
+                if !dry_run {
+                    // replaces the wait message: the lookup is over
+                    ctx.message(base, "Copying…");
+                }
             }
             Cached::None => {
                 if !dry_run {
