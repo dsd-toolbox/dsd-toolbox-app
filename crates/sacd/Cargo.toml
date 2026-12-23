@@ -27,6 +27,7 @@ md5 = "0.8"
 
 # The password prompt: terminal echo, and its restoration on Ctrl-C.
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 rustix = { version = "1", features = ["termios"] }
 signal-hook = "0.3"
 
