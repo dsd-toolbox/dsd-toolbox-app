@@ -200,10 +200,13 @@ fn measure_says_later_beta() {
 }
 
 fn simulator(rate: f64) -> dsd_toolbox_sacd::ps3::sim::Simulator {
+    simulator_of(testdata("full-text.iso"), rate)
+}
+
+fn simulator_of(iso: PathBuf, rate: f64) -> dsd_toolbox_sacd::ps3::sim::Simulator {
     use dsd_toolbox_sacd::ps3::sim::{SimOptions, Simulator};
     use dsd_toolbox_sacd::source::{open_disc, Ctx, IsoSource};
     use dsd_toolbox_sacd::{CancelToken, DiscSource, Want};
-    let iso = testdata("full-text.iso");
     let opened = IsoSource(iso.clone())
         .open(
             Want::Toc,
@@ -261,6 +264,133 @@ fn ps3_probe_and_copy_through_the_simulator() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
     sim.stop();
+}
+
+/// The test disc with a multichannel area added: a second area TOC after the end of the image, listed in
+/// the three copies of the master TOC. It points at the stereo area's audio, marked as DSD with two
+/// channels, so both areas can be read.
+fn two_area_iso(dir: &Path) -> PathBuf {
+    const S: usize = 2048;
+    let mut b = std::fs::read(testdata("full-text.iso")).unwrap();
+    let u32be = |b: &[u8], o: usize| u32::from_be_bytes(b[o..o + 4].try_into().unwrap()) as usize;
+    let master = 510 * S;
+    assert_eq!(&b[master..master + 8], b"SACDMTOC");
+    let (toc, size) = (u32be(&b, master + 64), u16::from_be_bytes([b[master + 84], b[master + 85]]));
+    let mut area = b[toc * S..(toc + size as usize) * S].to_vec();
+    assert_eq!(&area[..8], b"TWOCHTOC");
+    area[..8].copy_from_slice(b"MULCHTOC");
+    let first = (b.len() / S) as u32;
+    for m in [510, 520, 530] {
+        let o = m * S;
+        b[o + 72..o + 76].copy_from_slice(&first.to_be_bytes());
+        b[o + 76..o + 80].copy_from_slice(&(first + u32::from(size)).to_be_bytes());
+        b[o + 86..o + 88].copy_from_slice(&size.to_be_bytes());
+    }
+    b.extend_from_slice(&area);
+    b.extend_from_slice(&area);
+    let p = dir.join("two-areas.iso");
+    std::fs::write(&p, b).unwrap();
+    p
+}
+
+#[test]
+fn both_areas_are_copied_from_an_iso_and_from_a_ps3() {
+    let src = tempfile::tempdir().unwrap();
+    let iso = two_area_iso(src.path());
+    let (core, _rx) = Core::new();
+    let info = core.probe_iso(&iso).unwrap();
+    let areas: Vec<_> = info.areas.iter().map(|a| (a.area, a.tracks.len())).collect();
+    assert_eq!(areas, [(AreaChoice::Stereo, 3), (AreaChoice::Multichannel, 3)]);
+
+    let mut sim = simulator_of(iso.clone(), 0.0);
+    let (host, port) = (sim.address.ip().to_string(), sim.address.port());
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let from_iso = JobSpec::DiscIso(IsoSpec {
+        existing: Default::default(),
+        iso,
+        out_dir: a.path().into(),
+        area: Some(AreaChoice::Both),
+        tracks: vec![],
+        lookup: false,
+        container: DsdContainer::Dsf,
+    });
+    let from_ps3 = JobSpec::DiscPs3(Ps3Spec {
+        existing: Default::default(),
+        host,
+        port,
+        out_dir: b.path().into(),
+        container: DsdContainer::Dsf,
+        area: Some(AreaChoice::Both),
+        tracks: vec![],
+        lookup: false,
+    });
+    let mut trees = Vec::new();
+    for (spec, dir) in [(from_iso, a.path()), (from_ps3, b.path())] {
+        assert_eq!(core.check_existing(std::slice::from_ref(&spec)).unwrap().total, 6);
+        let id = core.submit(spec);
+        let j = core.wait(id, T).unwrap();
+        assert_eq!(j.state, JobState::Done, "{}", j.message);
+        let r = core.results().pop().unwrap();
+        assert_eq!(r.outputs.len(), 6);
+        // each area has its own album folder, and "Open folder" shows the one that holds both
+        let mut albums: Vec<_> = r.outputs.iter().map(|o| Path::new(o).parent().unwrap().to_path_buf()).collect();
+        albums.dedup();
+        assert_eq!(albums.len(), 2, "{albums:?}");
+        assert!(albums.iter().all(|d| d.parent() == Some(Path::new(&r.out_dir))), "{}", r.out_dir);
+        let mut files: Vec<_> = walk(dir)
+            .into_iter()
+            .map(|p| (p.strip_prefix(dir).unwrap().to_path_buf(), std::fs::read(&p).unwrap()))
+            .collect();
+        files.sort();
+        assert_eq!(files.len(), 6);
+        trees.push(files);
+    }
+    assert!(trees[0] == trees[1], "the PS3 copy differs from the ISO copy");
+    sim.stop();
+}
+
+#[test]
+fn both_areas_of_a_stereo_disc_is_the_stereo_area() {
+    let (core, _rx) = Core::new();
+    let dir = tempfile::tempdir().unwrap();
+    let id = core.submit(JobSpec::DiscIso(IsoSpec {
+        existing: Default::default(),
+        iso: testdata("full-text.iso"),
+        out_dir: dir.path().into(),
+        area: Some(AreaChoice::Both),
+        tracks: vec![],
+        lookup: false,
+        container: DsdContainer::Dsf,
+    }));
+    assert_eq!(core.wait(id, T).unwrap().state, JobState::Done);
+    assert_eq!(core.results()[0].outputs.len(), 3);
+}
+
+#[test]
+fn a_ps3_address_that_is_not_a_plain_host_is_refused_everywhere() {
+    let (core, _rx) = Core::new();
+    let dir = tempfile::tempdir().unwrap();
+    for host in ["http://127.0.0.1", "127.0.0.1:2002", "127.0.0.1/disc", "/dev/sr0", ""] {
+        let st = core.ps3_status(host, 2002);
+        assert!(!st.reachable && st.message.contains("PS3 address"), "{host}: {}", st.message);
+        assert!(core.probe_ps3(host, 2002).unwrap_err().contains("PS3 address"), "{host}");
+        let spec = JobSpec::DiscPs3(Ps3Spec {
+            existing: Default::default(),
+            host: host.into(),
+            port: 2002,
+            out_dir: dir.path().join("out"),
+            container: DsdContainer::Dsf,
+            area: None,
+            tracks: vec![],
+            lookup: false,
+        });
+        assert!(core.check_existing(std::slice::from_ref(&spec)).is_err(), "{host}");
+        let id = core.submit(spec);
+        let j = core.wait(id, T).unwrap();
+        assert_eq!(j.state, JobState::Failed, "{host}");
+        assert!(j.message.contains("PS3 address"), "{}", j.message);
+    }
+    assert!(!dir.path().join("out").exists());
 }
 
 #[test]

@@ -185,6 +185,17 @@ pub fn cancel(key: &str) {
     }
 }
 
+/// Puts a finished lookup in the cache, as if [`start`] had run (tests: nothing is asked).
+#[cfg(test)]
+pub(crate) fn put_finished(key: &str, p: Prefetched) {
+    let entry = Entry {
+        state: Mutex::new(State::Done(Arc::new(p))),
+        cv: Condvar::new(),
+        token: CancelToken::new(),
+    };
+    lock(cache()).insert(key.into(), Arc::new(entry));
+}
+
 /// What a copy gets from the cache.
 pub enum Cached {
     /// The lookup finished, with a match or without one.

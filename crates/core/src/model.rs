@@ -218,12 +218,14 @@ impl DsdContainer {
     }
 }
 
-/// Which area of an SACD to copy.
+/// Which area of an SACD to copy. A listing ([`AreaInfo`]) only ever names one of the first two.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AreaChoice {
     Stereo,
     Multichannel,
+    /// Every area the disc has, each in its own album folder.
+    Both,
 }
 
 /// Extract tracks of an SACD ISO to DSF or DFF (the `dsd-toolbox-sacd` crate).

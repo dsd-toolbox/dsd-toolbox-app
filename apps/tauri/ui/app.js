@@ -43,6 +43,19 @@ const st = {
 };
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3500); }
+const openFolderAction = window.openFolderUi.createOpenFolderHandler({
+  showFolder: path => shell.showFolder(path),
+  copyText: text => shell.copyText(text),
+  ui: {
+    banner: $('#open-err'),
+    message: $('#open-err-msg'),
+    path: $('#open-err-path'),
+    copyBtn: $('#open-err-copy'),
+    dismissBtn: $('#open-err-dismiss'),
+  },
+  notify: toast,
+});
+const openFolder = path => openFolderAction.open(path);
 
 // ---- navigation
 function buildNav() {
@@ -189,9 +202,9 @@ function wireQueue(q, kind) {
   $('#preset').onchange = e => { q.preset = e.target.value; render(); };
   $('#add').onclick = () => pickFiles(q);
   $('#outbtn').onclick = pickOut;
-  if ($('#openout')) $('#openout').onclick = () => shell.showFolder(st.outDir);
+  if ($('#openout')) $('#openout').onclick = () => openFolder(st.outDir);
   $('#start').onclick = () => startQueue(q, kind);
-  if ($('#openq')) $('#openq').onclick = () => { const r = q.files.map(resOf).filter(Boolean).pop(); if (r) shell.showFolder(r.out_dir); };
+  if ($('#openq')) $('#openq').onclick = () => { const r = q.files.map(resOf).filter(Boolean).pop(); openFolder(r ? r.out_dir : st.outDir); };
   $('#cancel').onclick = () => cancelQueue(q);
   $('#retry').onclick = async () => {
     for (const f of q.files) if (f.jobId && ['failed', 'cancelled'].includes(fstate(f))) { const n = await shell.retry(f.jobId); if (n) f.jobId = n; }
@@ -295,12 +308,15 @@ const pages = {
     const info = d.tab === 'iso' ? d.info : d.ps3info;
     const areas = info ? info.areas : [];
     const cur = areas.find(a => a.area === d.area) || areas[0];
+    const both = d.area === 'both' && areas.length > 1;
+    const shown = both ? areas : cur ? [cur] : [];
+    const areaName = a => (a.area === 'stereo' ? 'Stereo' : 'Multichannel');
     const lk = d.lookup && d.lk && d.lk.key === discKey(d) ? d.lk : null;
     const matched = lk && lk.status === 'matched';
     const title = matched ? lk.title : info && info.title;
     const artistRaw = matched ? lk.artist : info && info.artist;
     const artist = artistRaw && artistRaw !== title ? artistRaw : '';
-    const total = cur ? cur.tracks.reduce((n, t) => n + t.seconds, 0) : 0;
+    const secs = a => a.tracks.reduce((n, t) => n + t.seconds, 0);
     let status = '';
     if (lk) {
       if (lk.status === 'running') status = 'Looking up on MusicBrainz…';
@@ -313,14 +329,14 @@ const pages = {
     const listing = info ? `<div class="card grow" style="background:var(--bg)">
           <div class="disc-head">${cover}<div><strong>${esc(title || 'Untitled disc')}</strong>${artist ? ` <span class="muted">· ${esc(artist)}</span>` : ''}
           <div class="muted" id="lkstatus" role="status" style="margin-top:2px">${esc(status)}</div></div></div>
-          <div class="muted" style="margin:6px 0">${areas.map(a => `${a.area === 'stereo' ? 'Stereo' : 'Multichannel'} (${a.channels} ch, ${a.tracks.length} tracks)`).join(', ') || 'No areas'}${areas.length > 1 ? `<label class="f" style="display:inline-flex;margin-left:14px">Area <select id="area">${areas.map(a => `<option value="${a.area}" ${cur && a.area === cur.area ? 'selected' : ''}>${a.area === 'stereo' ? 'Stereo' : 'Multichannel'}</option>`).join('')}</select></label>` : ''}</div>
-          ${cur ? `<div class="list"><table class="tracks"><tbody>${cur.tracks.map(t => `<tr><td class="n">${t.number}</td><td class="t">${esc(t.title || 'Track ' + t.number)}</td><td class="d">${fmtSecs(t.seconds)}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="t muted">${cur.tracks.length} tracks</td><td class="d">${fmtSecs(total)}</td></tr></tfoot></table></div>` : ''}</div>` : '';
+          <div class="muted" style="margin:6px 0">${areas.map(a => `${areaName(a)} (${a.channels} ch, ${a.tracks.length} tracks)`).join(', ') || 'No areas'}${areas.length > 1 ? `<label class="f" style="display:inline-flex;margin-left:14px">Area <select id="area">${areas.map(a => `<option value="${a.area}" ${!both && a.area === cur.area ? 'selected' : ''}>${areaName(a)}</option>`).join('')}<option value="both" ${both ? 'selected' : ''}>Both</option></select></label>` : ''}</div>
+          ${shown.length ? `<div class="list">${shown.map(a => `<table class="tracks">${both ? `<caption class="muted" style="text-align:left">${areaName(a)}</caption>` : ''}<tbody>${a.tracks.map(t => `<tr><td class="n">${t.number}</td><td class="t">${esc(t.title || 'Track ' + t.number)}</td><td class="d">${fmtSecs(t.seconds)}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td class="t muted">${a.tracks.length} tracks</td><td class="d">${fmtSecs(secs(a))}</td></tr></tfoot></table>`).join('')}</div>` : ''}</div>` : '';
     const err = d.err ? `<p style="color:var(--bad,#c33);margin:8px 0 0">${esc(d.err)}</p>` : '';
     let body;
     if (d.tab === 'iso') {
       body = d.iso ? `<div class="row"><span class="path" style="max-width:60ch" title="${esc(d.iso)}">${esc(d.iso.split(/[\\/]/).pop())}</span><button class="btn" id="isopick">Choose another…</button></div>${err}` : err;
     } else {
-      body = `<div class="row"><label class="f">Address<input type="text" id="host" value="${esc(d.host)}" placeholder="PS3 address"></label><label class="f">Port<input type="number" id="port" value="${d.port}" style="min-width:90px;width:90px"></label><button class="btn primary" id="conn" style="align-self:flex-end" ${d.connecting ? 'disabled' : ''}>${d.connecting ? 'Connecting…' : 'Connect'}</button></div>${err}`;
+      body = `<div class="row"><label class="f">Address<input type="text" id="host" value="${esc(d.host)}" placeholder="PS3 address"></label><label class="f">Port<input type="number" id="port" value="${d.port}" style="min-width:90px;width:90px"></label><button class="btn primary" id="conn" style="align-self:flex-end" ${d.connecting ? 'disabled' : ''}>${d.connecting ? 'Connecting…' : 'Connect'}</button></div><p class="muted" style="margin:8px 0 0">The disc is read only from this address. The connection has no password and no encryption: use it only on a network you trust.</p>${err}`;
     }
     const res = job && st.results.find(r => r.id === d.jobId);
     let prog = '';
@@ -350,13 +366,14 @@ const pages = {
         render();
       };
       $('#outbtn').onclick = pickOut;
-      if ($('#openout')) $('#openout').onclick = () => shell.showFolder(st.outDir);
-      if ($('#opencopy')) $('#opencopy').onclick = () => shell.showFolder(res.out_dir);
+      if ($('#openout')) $('#openout').onclick = () => openFolder(st.outDir);
+      if ($('#opencopy')) $('#opencopy').onclick = () => openFolder(res.out_dir);
       if ($('#area')) $('#area').onchange = e => { d.area = e.target.value; render(); };
       if ($('#isopick')) $('#isopick').onclick = async () => { const s = await shell.openIso(); if (s) await loadIso(s); };
       if ($('#conn')) $('#conn').onclick = async () => {
         d.host = $('#host').value.trim(); d.port = +$('#port').value; d.ps3info = null; d.err = ''; d.lk = null;
         if (!d.host) { d.err = 'Enter the PS3 address.'; render(); return; }
+        if (!Number.isInteger(d.port) || d.port < 1 || d.port > 65535) { d.err = 'The port must be a number from 1 to 65535.'; render(); return; }
         d.connecting = true; render();
         try { d.ps3info = await shell.probePs3(d.host, d.port); pickArea(d.ps3info); await startLookup(d); } catch (e) { d.err = String(e); }
         d.connecting = false; render();
@@ -382,7 +399,7 @@ const pages = {
       return `<tr><td title="${esc(r.input)}">${esc(r.name)}</td><td>${esc(kindName[r.kind] || r.kind)}</td><td>${esc(r.preset)}</td><td title="${esc(r.output)}">${esc(base(r.output))}</td><td>${fmtDur(r.duration_ms)}</td><td><span class="state ${r.outcome}" title="${esc(why)}">${out}</span></td><td><button class="btn small" data-i="${i}" aria-label="Open folder for ${esc(r.name)}">Open folder</button></td></tr>`;
     }).join('');
     return [`<h1>Results</h1><p class="sub">Jobs finished in this session.</p><div class="card grow"><div class="list">${st.results.length ? `<table><thead><tr><th>Input</th><th>Job</th><th>Preset</th><th>Output</th><th>Time</th><th>Outcome</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">Nothing yet. Finished jobs show up here.</div>'}</div></div>`,
-    () => document.querySelectorAll('[data-i]').forEach(b => b.onclick = () => shell.showFolder(st.results[+b.dataset.i].out_dir))];
+    () => document.querySelectorAll('[data-i]').forEach(b => b.onclick = () => openFolder(st.results[+b.dataset.i].out_dir))];
   },
 };
 

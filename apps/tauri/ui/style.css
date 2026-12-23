@@ -91,6 +91,9 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);c
 dialog::backdrop{background:rgba(0,0,0,.4)}
 #toast{position:fixed;right:20px;bottom:20px;background:var(--text);color:var(--bg);padding:10px 16px;border-radius:8px;opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none}
 #toast.show{opacity:1;transform:none}
+.open-err{position:fixed;left:240px;right:20px;bottom:20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel);color:var(--text);border:1px solid var(--err);border-radius:10px;box-shadow:var(--shadow);padding:10px 14px;z-index:20}
+.open-err[hidden]{display:none}
+.open-err .path{max-width:none;flex:1 1 200px;color:var(--text)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 /* disc track list: an invisible table, so numbers, titles and times line up */
 .tracks{width:auto;border-collapse:collapse;margin-top:8px;font-variant-numeric:tabular-nums}

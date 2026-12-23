@@ -1215,9 +1215,13 @@ dependencies = [
  "chrono",
  "clap",
  "http",
+ "libc",
+ "md5",
+ "rustix",
  "scarletbook",
  "serde",
  "serde_json",
+ "signal-hook",
  "tempfile",
  "unicode-general-category",
  "unicode-normalization",
@@ -1230,6 +1234,7 @@ name = "dsd-toolbox-tauri"
 version = "0.1.0"
 dependencies = [
  "dsd-toolbox-core",
+ "futures-lite",
  "serde",
  "serde_json",
  "tauri",
@@ -1239,6 +1244,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
+ "zbus 6.7.0",
 ]
 
 [[package]]
@@ -1276,9 +1282,6 @@ name = "dsd2pcm"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "904186099469e17d4e70597bf3d4e87e9446f130eb894be506aaef928353079e"
-dependencies = [
- "claxon",
-]
 
 [[package]]
 name = "dtoa"

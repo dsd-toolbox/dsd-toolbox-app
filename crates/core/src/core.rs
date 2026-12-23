@@ -181,82 +181,38 @@ impl Core {
     }
 
     fn finish(&self, id: JobId, r: Result<EngineOutput, EngineError>) {
-        let (job_ev, result) = {
+        let ended = {
             let mut st = lock(&self.inner.st);
-            let Some(rec) = st.jobs.iter_mut().find(|r| r.job.id == id) else {
-                return;
-            };
-            let dur = rec.started.map_or(0, |s| s.elapsed().as_millis() as u64);
-            let (state, outcome, out) = match r {
-                Ok(o) => (JobState::Done, Outcome::Done, o),
-                Err(EngineError::Cancelled) => (JobState::Cancelled, Outcome::Cancelled, EngineOutput::default()),
-                Err(EngineError::Failed(m)) => (
-                    JobState::Failed,
-                    Outcome::Failed(m.clone()),
-                    EngineOutput {
-                        detail: m,
-                        ..Default::default()
-                    },
-                ),
-            };
-            rec.job.state = state;
-            rec.job.elapsed_ms = dur;
-            if state == JobState::Done {
-                rec.job.pct = 100.0;
-            }
-            if let Outcome::Failed(m) = &outcome {
-                rec.job.message = m.clone();
-            }
-            let outputs: Vec<String> = out.outputs.iter().map(|p| p.display().to_string()).collect();
-            let result = JobResult {
-                id,
-                kind: rec.job.kind,
-                name: rec.job.name.clone(),
-                input: rec.job.input.clone(),
-                preset: rec.job.preset.clone(),
-                output: if outputs.len() == 1 {
-                    outputs[0].clone()
-                } else {
-                    rec.job.spec.out_dir().display().to_string()
-                },
-                outputs,
-                out_dir: out_dir_of(&rec.job.spec, &out.outputs, out.data.as_ref()),
-                duration_ms: dur,
-                outcome,
-                detail: out.detail,
-                data: out.data,
-            };
-            let ev = rec.job.clone();
-            st.results.push(result.clone());
-            (ev, result)
+            let State { jobs, results, .. } = &mut *st;
+            jobs.iter_mut().find(|r| r.job.id == id).map(|rec| end(rec, results, r))
         };
-        self.emit(Event::Job(job_ev));
-        self.emit(Event::Result(result));
+        self.emit_end(ended);
+    }
+
+    fn emit_end(&self, ended: Option<(Job, JobResult)>) {
+        if let Some((job, result)) = ended {
+            self.emit(Event::Job(job));
+            self.emit(Event::Result(result));
+        }
     }
 
     /// Cancels a queued or running job. A running engine stops within a fraction of a
     /// second (at its next progress call) and removes its partial output.
     pub fn cancel(&self, id: JobId) {
-        let queued = {
-            let st = lock(&self.inner.st);
-            match st.jobs.iter().find(|r| r.job.id == id) {
-                Some(r) if r.job.state == JobState::Queued => true,
+        let ended = {
+            // The state is read and changed under one lock: `dispatch` cannot start a queued job in between.
+            let mut st = lock(&self.inner.st);
+            let State { jobs, results, .. } = &mut *st;
+            match jobs.iter_mut().find(|r| r.job.id == id) {
+                Some(r) if r.job.state == JobState::Queued => Some(end(r, results, Err(EngineError::Cancelled))),
                 Some(r) if r.job.state == JobState::Running => {
                     r.cancel.store(true, Ordering::Relaxed);
-                    false
+                    None
                 }
-                _ => false,
+                _ => None,
             }
         };
-        if queued {
-            {
-                let mut st = lock(&self.inner.st);
-                if let Some(r) = st.jobs.iter_mut().find(|r| r.job.id == id) {
-                    r.started = Some(Instant::now());
-                }
-            }
-            self.finish(id, Err(EngineError::Cancelled));
-        }
+        self.emit_end(ended);
     }
 
     /// Cancels every job that is not finished.
@@ -342,6 +298,9 @@ impl Core {
 
     /// The same for a disc in a PS3.
     pub fn lookup_ps3(&self, host: &str, port: u16) {
+        if ps3::check_address(host, port).is_err() {
+            return; // the listing already said why
+        }
         self.start_lookup(engine::lookup::Source::Ps3(host.to_string(), port));
     }
 
@@ -371,9 +330,7 @@ impl Core {
         Ok(ExistingCheck {
             total: paths.len(),
             existing: paths.iter().filter(|p| p.exists()).count(),
-            folder: paths
-                .first()
-                .and_then(|p| p.parent())
+            folder: engine::disc::common_folder(paths.iter().map(PathBuf::as_path))
                 .map(|d| d.display().to_string())
                 .unwrap_or_default(),
         })
@@ -398,6 +355,7 @@ impl Core {
 
     /// Lists the disc in a PS3 (areas and tracks), through the Rust SACD Ripper client.
     pub fn probe_ps3(&self, host: &str, port: u16) -> Result<DiscInfo, String> {
+        ps3::check_address(host, port)?;
         self.inner.ps3.probe(host, port).map_err(|e| e.to_string())
     }
 
@@ -408,6 +366,52 @@ impl Core {
     pub fn measure_status(&self) -> MeasureStatus {
         engine::measure::status()
     }
+}
+
+/// Sets the final state of a job and adds its result; the caller holds the state lock and sends the events after it.
+fn end(rec: &mut Rec, results: &mut Vec<JobResult>, r: Result<EngineOutput, EngineError>) -> (Job, JobResult) {
+    let dur = rec.started.map_or(0, |s| s.elapsed().as_millis() as u64);
+    let (state, outcome, out) = match r {
+        Ok(o) => (JobState::Done, Outcome::Done, o),
+        Err(EngineError::Cancelled) => (JobState::Cancelled, Outcome::Cancelled, EngineOutput::default()),
+        Err(EngineError::Failed(m)) => (
+            JobState::Failed,
+            Outcome::Failed(m.clone()),
+            EngineOutput {
+                detail: m,
+                ..Default::default()
+            },
+        ),
+    };
+    rec.job.state = state;
+    rec.job.elapsed_ms = dur;
+    if state == JobState::Done {
+        rec.job.pct = 100.0;
+    }
+    if let Outcome::Failed(m) = &outcome {
+        rec.job.message = m.clone();
+    }
+    let outputs: Vec<String> = out.outputs.iter().map(|p| p.display().to_string()).collect();
+    let result = JobResult {
+        id: rec.job.id,
+        kind: rec.job.kind,
+        name: rec.job.name.clone(),
+        input: rec.job.input.clone(),
+        preset: rec.job.preset.clone(),
+        output: if outputs.len() == 1 {
+            outputs[0].clone()
+        } else {
+            rec.job.spec.out_dir().display().to_string()
+        },
+        outputs,
+        out_dir: out_dir_of(&rec.job.spec, &out.outputs, out.data.as_ref()),
+        duration_ms: dur,
+        outcome,
+        detail: out.detail,
+        data: out.data,
+    };
+    results.push(result.clone());
+    (rec.job.clone(), result)
 }
 
 fn file_name(p: &Path) -> String {
@@ -435,8 +439,101 @@ fn run_engine(spec: &JobSpec, ctx: &Ctx, ps3: &dyn Ps3Backend) -> Result<EngineO
         JobSpec::Convert(s) => engine::convert::run(s, ctx),
         JobSpec::Upsample(s) => engine::upsample::run(s, ctx),
         JobSpec::DiscIso(s) => engine::iso::run(s, ctx),
-        JobSpec::DiscPs3(s) => ps3.copy(s, ctx),
+        JobSpec::DiscPs3(s) => {
+            ps3::check_address(&s.host, s.port).map_err(EngineError::Failed)?;
+            ps3.copy(s, ctx)
+        }
         JobSpec::Measure(s) => engine::measure::run(s, ctx),
         JobSpec::Analyse(s) => engine::analyse::run(s, ctx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A disc copy that is only a wait. Port 1 ends when `first_ends` is set; every other port works until it is
+    /// cancelled, so an engine that never hears of its cancel keeps this backend in use.
+    #[derive(Default)]
+    struct Waits {
+        first_ends: AtomicBool,
+        working: AtomicUsize,
+    }
+
+    impl Ps3Backend for Waits {
+        fn status(&self) -> ToolStatus {
+            SacdPs3.status()
+        }
+        fn probe(&self, _: &str, _: u16) -> Result<DiscInfo, EngineError> {
+            Err(EngineError::failed("no disc"))
+        }
+        fn copy(&self, spec: &Ps3Spec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
+            self.working.fetch_add(1, Ordering::SeqCst);
+            let first = spec.port == 1;
+            while !(ctx.is_cancelled() || first && self.first_ends.load(Ordering::SeqCst)) {
+                std::thread::yield_now();
+            }
+            self.working.fetch_sub(1, Ordering::SeqCst);
+            if first {
+                Ok(EngineOutput::default())
+            } else {
+                Err(EngineError::Cancelled)
+            }
+        }
+    }
+
+    fn copy_job(port: u16) -> JobSpec {
+        JobSpec::DiscPs3(Ps3Spec {
+            host: "ps3".into(),
+            port,
+            out_dir: PathBuf::from("unused"),
+            container: Default::default(),
+            area: None,
+            tracks: Vec::new(),
+            lookup: false,
+            existing: Default::default(),
+        })
+    }
+
+    fn until(what: &str, round: u32, cond: impl Fn() -> bool) {
+        let t0 = Instant::now();
+        while !cond() {
+            assert!(t0.elapsed() < Duration::from_secs(20), "round {round}: {what}");
+            std::thread::yield_now();
+        }
+    }
+
+    /// The second job is cancelled around the moment the end of the first one starts it.
+    #[test]
+    fn a_job_cancelled_while_it_starts_does_not_run_on() {
+        for round in 0..5000u32 {
+            let backend = Arc::new(Waits::default());
+            let (core, rx) = Core::with_ps3_backend(backend.clone());
+            core.submit(copy_job(1));
+            let second = core.submit(copy_job(2));
+            until("the first job did not start", round, || backend.working.load(Ordering::SeqCst) == 1);
+
+            backend.first_ends.store(true, Ordering::SeqCst);
+            // sweep the cancel over the time the worker needs to end one job and start the next
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_nanos(u64::from(round % 100) * 250) {
+                std::hint::spin_loop();
+            }
+            core.cancel(second);
+
+            until("a job did not end", round, || core.jobs().iter().all(|j| j.state.is_finished()));
+            assert_eq!(
+                backend.working.load(Ordering::SeqCst),
+                0,
+                "round {round}: an engine works after its job ended"
+            );
+            assert_eq!(core.job(second).unwrap().state, JobState::Cancelled);
+            assert_eq!(core.results().iter().filter(|r| r.id == second).count(), 1);
+            // An engine that had not begun yet above holds the backend: it must end too.
+            drop((core, rx));
+            until("an engine runs on after its job was cancelled", round, || {
+                Arc::strong_count(&backend) == 1
+            });
+        }
     }
 }

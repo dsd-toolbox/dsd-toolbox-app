@@ -36,8 +36,15 @@
     <button class="btn primary" value="replace">Replace</button>
   </form>
 </dialog>
+<div id="open-err" class="open-err" role="alert" hidden>
+  <span id="open-err-msg">Could not open folder.</span>
+  <span id="open-err-path" class="path"></span>
+  <button class="btn small" id="open-err-copy" type="button">Copy path</button>
+  <button class="btn small" id="open-err-dismiss" type="button">Dismiss</button>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="shell.js"></script>
+<script src="open-folder.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,6 +1,8 @@
 // DSD Toolbox desktop app. GPL-3.0-or-later. A thin shell over dsd-toolbox-core.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod open_folder;
+
 use dsd_toolbox_core::{Core, DiscInfo, Event, ExistingCheck, Job, JobId, JobResult, JobSpec, MeasureStatus, Ps3Status};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -43,25 +45,10 @@ fn file_size(path: String) -> u64 {
 }
 
 #[tauri::command]
-fn open_folder(path: String) -> Result<(), String> {
-    // Reveal an entry inside the folder, so the file manager opens the folder itself (revealing the folder would
-    // open its parent). On Linux the opener plugin asks the file manager over D-Bus and falls back to the
-    // OpenURI portal, so this works inside Flatpak without xdg-open.
-    let dir = PathBuf::from(&path);
-    let target = std::fs::read_dir(&dir)
-        .ok()
-        .and_then(|mut d| d.find_map(|e| e.ok().map(|e| e.path())))
-        .unwrap_or(dir);
-    // The file manager selects the file; if it can't be asked (no FileManager1 service, or a sandbox
-    // without that permission), open the folder itself through xdg-open, which Flatpak sends to the portal.
-    tauri_plugin_opener::reveal_item_in_dir(&target)
-        .or_else(|_| tauri_plugin_opener::open_path(folder_of(&target), None::<&str>))
-        .map_err(|e| e.to_string())
-}
-
-fn folder_of(p: &std::path::Path) -> String {
-    let d = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
-    d.to_string_lossy().into_owned()
+async fn open_folder(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || open_folder::open_folder(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -362,6 +349,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_has_a_policy_that_stops_inline_script() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().expect("a content security policy is set");
+        let directives: Vec<&str> = csp.split(';').map(str::trim).collect();
+        assert!(directives.contains(&"default-src 'self'"));
+        // Without a script-src of its own, script falls back to default-src: only the app's own files run.
+        assert!(!csp.contains("script-src") && !csp.contains("unsafe-eval"));
+    }
 
     #[test]
     fn the_portal_answer_is_read() {
