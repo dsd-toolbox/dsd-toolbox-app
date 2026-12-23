@@ -445,3 +445,87 @@ fn run_engine(spec: &JobSpec, ctx: &Ctx, ps3: &dyn Ps3Backend) -> Result<EngineO
         JobSpec::Analyse(s) => engine::analyse::run(s, ctx),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A disc copy that is only a wait. Port 1 ends when `first_ends` is set; every other port works until it is
+    /// cancelled, so an engine that never hears of its cancel keeps this backend in use.
+    #[derive(Default)]
+    struct Waits {
+        first_ends: AtomicBool,
+        working: AtomicUsize,
+    }
+
+    impl Ps3Backend for Waits {
+        fn status(&self) -> ToolStatus {
+            SacdPs3.status()
+        }
+        fn probe(&self, _: &str, _: u16) -> Result<DiscInfo, EngineError> {
+            Err(EngineError::failed("no disc"))
+        }
+        fn copy(&self, spec: &Ps3Spec, ctx: &Ctx) -> Result<EngineOutput, EngineError> {
+            self.working.fetch_add(1, Ordering::SeqCst);
+            let first = spec.port == 1;
+            while !(ctx.is_cancelled() || first && self.first_ends.load(Ordering::SeqCst)) {
+                std::thread::yield_now();
+            }
+            self.working.fetch_sub(1, Ordering::SeqCst);
+            if first {
+                Ok(EngineOutput::default())
+            } else {
+                Err(EngineError::Cancelled)
+            }
+        }
+    }
+
+    fn copy_job(port: u16) -> JobSpec {
+        JobSpec::DiscPs3(Ps3Spec {
+            host: "ps3".into(),
+            port,
+            out_dir: PathBuf::from("unused"),
+            container: Default::default(),
+            area: None,
+            tracks: Vec::new(),
+            lookup: false,
+            existing: Default::default(),
+        })
+    }
+
+    fn until(what: &str, round: u32, cond: impl Fn() -> bool) {
+        let t0 = Instant::now();
+        while !cond() {
+            assert!(t0.elapsed() < Duration::from_secs(20), "round {round}: {what}");
+            std::thread::yield_now();
+        }
+    }
+
+    /// The second job is cancelled around the moment the end of the first one starts it.
+    #[test]
+    fn a_job_cancelled_while_it_starts_does_not_run_on() {
+        for round in 0..5000u32 {
+            let backend = Arc::new(Waits::default());
+            let (core, rx) = Core::with_ps3_backend(backend.clone());
+            core.submit(copy_job(1));
+            let second = core.submit(copy_job(2));
+            until("the first job did not start", round, || backend.working.load(Ordering::SeqCst) == 1);
+
+            backend.first_ends.store(true, Ordering::SeqCst);
+            // sweep the cancel over the time the worker needs to end one job and start the next
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_nanos(u64::from(round % 100) * 250) {
+                std::hint::spin_loop();
+            }
+            core.cancel(second);
+
+            until("a job did not end", round, || core.jobs().iter().all(|j| j.state.is_finished()));
+            assert_eq!(backend.working.load(Ordering::SeqCst), 0, "round {round}: an engine works after its job ended");
+            assert_eq!(core.job(second).unwrap().state, JobState::Cancelled);
+            assert_eq!(core.results().iter().filter(|r| r.id == second).count(), 1);
+            // An engine that had not begun yet above holds the backend: it must end too.
+            drop((core, rx));
+            until("an engine runs on after its job was cancelled", round, || Arc::strong_count(&backend) == 1);
+        }
+    }
+}
