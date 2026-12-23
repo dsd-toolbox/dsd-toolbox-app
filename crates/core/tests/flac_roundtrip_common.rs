@@ -71,6 +71,8 @@ fn reference_decode(path: &Path, bits: u32) -> Option<Vec<i32>> {
     )
 }
 
+pub static OVERRULED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Symphonia first (fast, in process). When it disagrees, libFLAC decides: Symphonia 0.6.1 resyncs on frame-header look-alikes
 /// inside a frame's payload and then reports no packets for a stream that `flac -t`, `flac -d` and ffmpeg all read correctly
 /// (issue 110). A file that libFLAC decodes to exactly our input is right; anything else is still a failure.
@@ -80,7 +82,12 @@ pub fn roundtrip(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> 
     match first {
         Ok(()) => Ok(()),
         Err(e) => match reference_decode(path, bits) {
-            Some(got) if got == samples => Ok(()),
+            Some(got) if got == samples => {
+                // Counted and printed so that a rise is noticed: each line is a stream Symphonia misread and libFLAC read right.
+                let n = OVERRULED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                eprintln!("libFLAC overruled Symphonia ({e}); {n} so far in this process");
+                Ok(())
+            }
             Some(_) => Err(format!("{e}; libFLAC decodes other samples too")),
             None => Err(e),
         },
