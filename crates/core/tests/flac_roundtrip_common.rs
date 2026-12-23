@@ -45,7 +45,7 @@ pub fn decode(path: &Path) -> Result<(u32, u32, usize, Vec<i32>), String> {
 
 /// Decodes with the reference decoder (`flac -d`, libFLAC) to raw interleaved samples. None when the tool is missing
 /// or refuses the file.
-fn reference_decode(path: &Path, bits: u32) -> Option<Vec<i32>> {
+pub fn reference_decode(path: &Path, bits: u32) -> Option<Vec<i32>> {
     let raw = path.with_extension("ref.raw");
     let ok = std::process::Command::new("flac")
         .args(["-d", "-s", "-f", "--force-raw-format", "--endian=little", "--sign=signed", "-o"])
@@ -71,26 +71,56 @@ fn reference_decode(path: &Path, bits: u32) -> Option<Vec<i32>> {
     )
 }
 
+/// Sample rate, bits per sample and channels from STREAMINFO, read by `metaflac`. None when the tool is missing or refuses
+/// the file. `flac -d` itself refuses a stream whose frame headers disagree with STREAMINFO.
+fn reference_params(path: &Path) -> Option<(u32, u32, usize)> {
+    let o = std::process::Command::new("metaflac")
+        .args(["--show-sample-rate", "--show-bps", "--show-channels"])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(o.stdout).ok()?;
+    let mut lines = text.lines().map(str::trim);
+    Some((
+        lines.next()?.parse().ok()?,
+        lines.next()?.parse().ok()?,
+        lines.next()?.parse().ok()?,
+    ))
+}
+
 pub static OVERRULED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Symphonia first (fast, in process). When it disagrees, libFLAC decides: Symphonia 0.6.1 resyncs on frame-header look-alikes
 /// inside a frame's payload and then reports no packets for a stream that `flac -t`, `flac -d` and ffmpeg all read correctly
-/// (issue 110). A file that libFLAC decodes to exactly our input is right; anything else is still a failure.
+/// (issue 110). A file that the reference tools read as exactly our input, with our rate, bit depth and channel count, is right;
+/// anything else is still a failure (issue 130: raw samples alone do not show a wrong rate or channel count).
 pub fn roundtrip(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
     encode_pcm(path, rate, bits, ch, samples, &Tags::default()).map_err(|e| format!("encode: {e:?}"))?;
-    let first = check_with_symphonia(path, rate, bits, ch, samples);
-    match first {
-        Ok(()) => Ok(()),
-        Err(e) => match reference_decode(path, bits) {
-            Some(got) if got == samples => {
-                // Counted and printed so that a rise is noticed: each line is a stream Symphonia misread and libFLAC read right.
-                let n = OVERRULED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                eprintln!("libFLAC overruled Symphonia ({e}); {n} so far in this process");
-                Ok(())
-            }
-            Some(_) => Err(format!("{e}; libFLAC decodes other samples too")),
-            None => Err(e),
-        },
+    check(path, rate, bits, ch, samples)
+}
+
+/// The judging half of `roundtrip`: does the file at `path` hold these samples with these parameters?
+pub fn check(path: &Path, rate: u32, bits: u32, ch: u8, samples: &[i32]) -> Result<(), String> {
+    let Err(e) = check_with_symphonia(path, rate, bits, ch, samples) else {
+        return Ok(());
+    };
+    match reference_params(path) {
+        Some(got) if got == (rate, bits, usize::from(ch)) => {}
+        Some(got) => return Err(format!("{e}; metaflac reads {got:?}")),
+        None => return Err(e),
+    }
+    match reference_decode(path, bits) {
+        Some(got) if got == samples => {
+            // Counted and printed so that a rise is noticed: each line is a stream Symphonia misread and libFLAC read right.
+            let n = OVERRULED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            eprintln!("libFLAC overruled Symphonia ({e}); {n} so far in this process");
+            Ok(())
+        }
+        Some(_) => Err(format!("{e}; libFLAC decodes other samples too")),
+        None => Err(e),
     }
 }
 
