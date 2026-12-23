@@ -10,9 +10,10 @@ recording does not have yet.
 - **Dry run** (`-n`): prints the release, the tracks, the ISRCs and the XML that would be posted.
   Nothing is sent and no password is asked for. The release lookup is still made (read only).
 - **Credentials** are never stored. The user name is `--user` or the first line on standard input;
-  the password is the next line on standard input (on a terminal it is prompted for, with the echo
-  switched off on Unix). They go to musicbrainz.org over https with digest authentication, and
-  to no other host.
+  the password is the next line on standard input. On a terminal it is prompted for with the echo
+  switched off; the terminal gets its settings back afterwards, also after Ctrl-C. Where the echo
+  cannot be switched off (always on Windows) a warning says so before the prompt. The credentials go
+  to musicbrainz.org over https with digest authentication, and to no other host.
 - **Rate limit and User-Agent**: the same client as the lookup: one MusicBrainz request a second,
   a User-Agent naming the project, a retry with back-off on 429/503. The submission carries
   `client=dsd-toolbox-sacd-VERSION`.

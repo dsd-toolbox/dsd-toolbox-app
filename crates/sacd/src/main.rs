@@ -1,6 +1,8 @@
 //! `dsd-toolbox-sacd`: the pysacd commands in Rust. Copies SACDs from an ISO image or a PS3
 //! running SACD Ripper (`HOST:PORT`) to DSF or DSDIFF, and lists their TOC.
 
+mod prompt;
+
 use clap::{Parser, Subcommand};
 use dsd_toolbox_sacd::event::Event;
 use dsd_toolbox_sacd::text::for_terminal;
@@ -501,36 +503,6 @@ fn ps3sim(image: &std::path::Path, listen: std::net::SocketAddr, rate: f64, late
     }
 }
 
-/// One line from standard input. On a terminal the prompt goes to standard error first, and for a
-/// password the echo is switched off (Unix `stty`) and restored afterwards.
-fn read_line(prompt: &str, secret: bool) -> Option<String> {
-    use std::io::{BufRead, IsTerminal};
-    let tty = std::io::stdin().is_terminal();
-    if tty {
-        eprint!("{prompt}");
-        let _ = std::io::stderr().flush();
-    }
-    let hide = tty && secret && cfg!(unix);
-    let stty = |arg: &str| {
-        let _ = std::process::Command::new("stty")
-            .arg(arg)
-            .stdin(std::process::Stdio::inherit())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    };
-    if hide {
-        stty("-echo");
-    }
-    let mut line = String::new();
-    let n = std::io::stdin().lock().read_line(&mut line).ok();
-    if hide {
-        stty("echo");
-        eprintln!();
-    }
-    (n? > 0).then(|| line.trim_end_matches(['\r', '\n']).to_string())
-}
-
 fn isrc_submit(a: &IsrcArgs) -> i32 {
     use dsd_toolbox_sacd::isrc;
     use dsd_toolbox_sacd::musicbrainz::{self as mb, Client, Credentials, Fetch, Live};
@@ -610,10 +582,10 @@ fn isrc_submit(a: &IsrcArgs) -> i32 {
     if plan.submissions.is_empty() {
         return 0;
     }
-    let Some(user) = a.user.clone().or_else(|| read_line("MusicBrainz user name: ", false)) else {
+    let Some(user) = a.user.clone().or_else(|| prompt::read_line("MusicBrainz user name: ", false)) else {
         return fail("no user name (use --user, or give it on standard input)");
     };
-    let Some(password) = read_line("MusicBrainz password: ", true).filter(|p| !p.is_empty()) else {
+    let Some(password) = prompt::read_line("MusicBrainz password: ", true).filter(|p| !p.is_empty()) else {
         return fail("no password on standard input");
     };
     let auth = Credentials { user, password };

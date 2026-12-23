@@ -179,3 +179,118 @@ fn replay_and_recorder_refuse_to_submit() {
     assert!(r.post("https://musicbrainz.org/ws/2/recording", b"x", &auth, &o).is_err());
     assert!(format!("{auth:?}").contains("<hidden>"));
 }
+
+/// The password prompt of the command, on a pseudo-terminal.
+#[cfg(target_os = "linux")]
+mod prompt {
+    use super::*;
+    use rustix::process::{kill_process, Pid, Signal};
+    use rustix::pty::{grantpt, ioctl_tiocgptpeer, openpt, unlockpt, OpenptFlags};
+    use rustix::termios::{tcgetattr, tcsetattr, LocalModes, OptionalActions};
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Child, Command, ExitStatus};
+    use std::time::{Duration, Instant};
+
+    /// Waits for `f` to give a value; ends the child and fails after 30 s.
+    fn wait<T>(child: &mut Child, what: &str, mut f: impl FnMut(&mut Child) -> Option<T>) -> T {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(v) = f(child) {
+                return v;
+            }
+            if Instant::now() > end {
+                let _ = child.kill();
+                panic!("no {what} after 30 s");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Runs `isrc-submit` up to the password prompt on a terminal whose echo is `echo`, lets `act`
+    /// answer it, and gives the exit status, the echo afterwards and all output.
+    fn at_prompt(echo: bool, act: impl FnOnce(&mut File, &Child)) -> (ExitStatus, bool, String) {
+        let recordings = tempfile::tempdir().unwrap();
+        for (url, body) in service(&disc().1).get.responses {
+            let name: String = url
+                .bytes()
+                .map(|b| match b {
+                    b if b.is_ascii_alphanumeric() => (b as char).to_string(),
+                    b => format!("%{b:02X}"),
+                })
+                .collect();
+            std::fs::write(recordings.path().join(name), body).unwrap();
+        }
+
+        let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
+        let master = openpt(flags).unwrap();
+        grantpt(&master).unwrap();
+        unlockpt(&master).unwrap();
+        let tty = File::from(ioctl_tiocgptpeer(&master, flags).unwrap());
+        let mut master = File::from(master);
+        let mut modes = tcgetattr(&tty).unwrap();
+        modes.local_modes.set(LocalModes::ECHO, echo);
+        tcsetattr(&tty, OptionalActions::Now, &modes).unwrap();
+        let echo_on = || tcgetattr(&tty).unwrap().local_modes.contains(LocalModes::ECHO);
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dsd-toolbox-sacd"))
+            .args(["isrc-submit", "--user", "tester", "--mb-release", RELEASE, "--mb-replay"])
+            .arg(recordings.path())
+            .arg(iso())
+            .stdin(tty.try_clone().unwrap())
+            .stdout(tty.try_clone().unwrap())
+            .stderr(tty.try_clone().unwrap())
+            .spawn()
+            .unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut reader = master.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0; 4096];
+            while let Ok(n @ 1..) = reader.read(&mut buf) {
+                if tx.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut out = Vec::new();
+        wait(&mut child, "password prompt", |_| {
+            out.extend(rx.try_iter().flatten());
+            String::from_utf8_lossy(&out).contains("MusicBrainz password: ").then_some(())
+        });
+        assert!(!echo_on(), "the echo is off at the prompt");
+        act(&mut master, &child);
+        let status = wait(&mut child, "end of the command", |c| c.try_wait().unwrap());
+        let echo_after = echo_on();
+        // The last output is in the terminal by now; the reader hands it over in a moment.
+        while let Ok(b) = rx.recv_timeout(Duration::from_millis(500)) {
+            out.extend(b);
+        }
+        (status, echo_after, String::from_utf8_lossy(&out).into_owned())
+    }
+
+    #[test]
+    fn a_signal_at_the_prompt_restores_the_echo() {
+        for signal in [Signal::INT, Signal::TERM] {
+            let (status, echo, _) = at_prompt(true, |_, child| {
+                kill_process(Pid::from_child(child), signal).unwrap();
+            });
+            assert!(echo, "{signal:?} left the terminal without echo");
+            assert_eq!(status.signal(), Some(signal.as_raw()), "ends as by the signal itself");
+        }
+    }
+
+    #[test]
+    fn the_password_is_not_shown_and_the_settings_come_back() {
+        for before in [true, false] {
+            let (status, echo, out) = at_prompt(before, |tty, _| tty.write_all(b"hunter2\n").unwrap());
+            assert_eq!(echo, before);
+            assert!(!out.contains("hunter2"), "{out}");
+            assert!(!out.contains("warning"), "{out}");
+            // The password was read: the command went on to the replay, which refuses to submit.
+            assert_eq!(status.code(), Some(1), "{out}");
+            assert!(out.contains("submission failed"), "{out}");
+        }
+    }
+}
