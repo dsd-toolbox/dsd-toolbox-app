@@ -13,6 +13,16 @@ use dsd_toolbox_core::Tags;
 use flac_roundtrip_common::{decode, roundtrip, RATES};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
+
+/// The tests of this binary run one at a time. The size and speed test compares an in-process
+/// encode with the reference encoder, so a parallel test taking the cores skews the ratio (CI saw
+/// 5.3 to 7.6 against a baseline of 4.1 only when the other tests ran beside it).
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 struct Rng(u64);
 impl Rng {
@@ -66,6 +76,7 @@ fn tmp() -> tempfile::TempDir {
 
 #[test]
 fn round_trip_corpus() {
+    let _serial = serial();
     let dir = tmp();
     let p = dir.path().join("t.flac");
     for rate in RATES {
@@ -81,6 +92,7 @@ fn round_trip_corpus() {
 
 #[test]
 fn round_trip_short_and_odd_lengths() {
+    let _serial = serial();
     let dir = tmp();
     let p = dir.path().join("t.flac");
     // shorter than one block, one frame, exactly one block, one block plus one frame, an odd count past two blocks
@@ -104,6 +116,7 @@ fn round_trip_short_and_odd_lengths() {
 /// otherwise symphonia skips the CRC8 and reports no packets.
 #[test]
 fn twenty_one_frames_at_176k_round_trip() {
+    let _serial = serial();
     let data = [
         10u8, 0, 0, 248, 3, 217, 95, 95, 95, 95, 0, 0, 216, 3, 204, 255, 255, 248, 255, 0, 64, 250, 0, 0, 0, 248, 3, 217, 95, 95, 95, 95,
         0, 0, 216, 3, 204, 255, 255, 248, 255, 0, 64, 250, 0, 207,
@@ -115,6 +128,7 @@ fn twenty_one_frames_at_176k_round_trip() {
 /// The inputs the fuzz job found: a last block of 4 or 8 frames made flac-codec 1.3.3 write a broken stream.
 #[test]
 fn a_very_short_last_block_round_trips() {
+    let _serial = serial();
     let d = tmp();
     let p = d.path().join("f.flac");
     roundtrip(&p, 44_100, 16, 1, &[-1, -1, -1, 0, 0, 0, 8, 12_288]).unwrap();
@@ -125,6 +139,7 @@ fn a_very_short_last_block_round_trips() {
 
 #[test]
 fn fuzz_property_smoke() {
+    let _serial = serial();
     // the property the cargo-fuzz target checks, on seeded random inputs
     let dir = tmp();
     let mut rng = Rng(42);
@@ -179,6 +194,7 @@ fn is_subset(rate: u32, block: u32) -> bool {
 
 #[test]
 fn conformance_with_reference_tools_and_symphonia() {
+    let _serial = serial();
     if !have("flac") || !have("metaflac") {
         return;
     }
@@ -318,6 +334,7 @@ fn best_of<F: FnMut()>(n: usize, mut f: F) -> f64 {
 
 #[test]
 fn size_and_speed_against_the_reference_encoder() {
+    let _serial = serial();
     if !have("flac") {
         return;
     }
