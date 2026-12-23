@@ -137,6 +137,26 @@ fn a_very_short_last_block_round_trips() {
     roundtrip(&p, 88_200, 16, 1, &long).unwrap();
 }
 
+/// Issue 110: the fuzz job found a 21-frame 176.4 kHz mono stream whose payload holds frame-header look-alikes. The file is
+/// valid (libFLAC tests and decodes it to the input, ffmpeg agrees) but Symphonia 0.6.1 reports no packets. The round trip
+/// is judged by libFLAC when Symphonia disagrees; this input must pass.
+#[test]
+fn false_frame_headers_in_the_payload_round_trip() {
+    let _serial = serial();
+    let hex = "0a0000f803d95f5f5f5f0000ccd803fffff8ff0040fa000000000003ccff0ff8ff00400c00ff0ff8ff00400c00cf";
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let dir = tmp();
+    flac_roundtrip_common::from_bytes(&data, dir.path());
+    // and the file itself is valid for the reference tool
+    if have("flac") {
+        let p = dir.path().join("f.flac");
+        assert!(Command::new("flac").args(["-t", "-s"]).arg(&p).status().unwrap().success());
+    }
+}
+
 #[test]
 fn fuzz_property_smoke() {
     let _serial = serial();
