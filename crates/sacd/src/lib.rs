@@ -9,11 +9,13 @@
 //!
 //! See `API.md`.
 
+pub mod digest;
 pub mod error;
 pub mod event;
 pub mod extract;
 pub mod id3;
 pub mod info;
+pub mod isrc;
 pub mod musicbrainz;
 pub mod naming;
 pub mod ps3;
