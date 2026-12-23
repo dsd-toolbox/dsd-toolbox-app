@@ -9,7 +9,8 @@ description = "Shell-independent engine of the DSD Toolbox app: convert, upsampl
 name = "dsd_toolbox_core"
 
 [dependencies]
-dsd2pcm = "0.2.1"
+# No FLAC reading from dsd2pcm here (its `flac` feature is claxon): the app reads PCM input with symphonia.
+dsd2pcm = { version = "0.2.1", default-features = false }
 dsd-upsample = "=0.2.0"
 dsd-toolbox-sacd = { path = "../sacd" }
 # dsd-measure is vendored (temporary until it is published): see vendor/VENDORED.md.
@@ -25,5 +26,5 @@ serde.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-claxon = "0.4" # used by tests/engines.rs
+claxon = "0.4" # test oracle only (tests/engines.rs): an independent decoder for our FLAC output; banned as a normal dependency in deny.toml
 md5 = "0.8"
