@@ -193,6 +193,8 @@ mod prompt {
     use std::process::{Child, Command, ExitStatus};
     use std::time::{Duration, Instant};
 
+    const BIN: &str = env!("CARGO_BIN_EXE_dsd-toolbox-sacd");
+
     /// Waits for `f` to give a value; ends the child and fails after 30 s.
     fn wait<T>(child: &mut Child, what: &str, mut f: impl FnMut(&mut Child) -> Option<T>) -> T {
         let end = Instant::now() + Duration::from_secs(30);
@@ -211,6 +213,11 @@ mod prompt {
     /// Runs `isrc-submit` up to the password prompt on a terminal whose echo is `echo`, lets `act`
     /// answer it, and gives the exit status, the echo afterwards and all output.
     fn at_prompt(echo: bool, act: impl FnOnce(&mut File, &Child)) -> (ExitStatus, bool, String) {
+        at_prompt_of(Command::new(BIN), echo, act)
+    }
+
+    /// The same with the program started by `command`.
+    fn at_prompt_of(mut command: Command, echo: bool, act: impl FnOnce(&mut File, &Child)) -> (ExitStatus, bool, String) {
         let recordings = tempfile::tempdir().unwrap();
         for (url, body) in service(&disc().1).get.responses {
             let name: String = url
@@ -234,7 +241,7 @@ mod prompt {
         tcsetattr(&tty, OptionalActions::Now, &modes).unwrap();
         let echo_on = || tcgetattr(&tty).unwrap().local_modes.contains(LocalModes::ECHO);
 
-        let mut child = Command::new(env!("CARGO_BIN_EXE_dsd-toolbox-sacd"))
+        let mut child = command
             .args(["isrc-submit", "--user", "tester", "--mb-release", RELEASE, "--mb-replay"])
             .arg(recordings.path())
             .arg(iso())
@@ -279,6 +286,24 @@ mod prompt {
             assert!(echo, "{signal:?} left the terminal without echo");
             assert_eq!(status.signal(), Some(signal.as_raw()), "ends as by the signal itself");
         }
+    }
+
+    #[test]
+    fn a_signal_ignored_from_the_start_stays_ignored() {
+        // As nohup does it: an ignored signal stays ignored across exec.
+        let mut nohup = Command::new("sh");
+        nohup.args(["-c", r#"trap '' HUP; exec "$0" "$@""#, BIN]);
+        let (status, echo, out) = at_prompt_of(nohup, true, |tty, child| {
+            let proc = std::fs::read_to_string(format!("/proc/{}/status", child.id())).unwrap();
+            let mask = proc.lines().find_map(|l| l.strip_prefix("SigIgn:")).unwrap().trim();
+            let mask = u64::from_str_radix(mask, 16).unwrap();
+            assert_ne!(mask & 1 << (Signal::HUP.as_raw() - 1), 0, "SIGHUP is no longer ignored");
+            kill_process(Pid::from_child(child), Signal::HUP).unwrap();
+            tty.write_all(b"hunter2\n").unwrap();
+        });
+        assert!(echo);
+        assert_eq!(status.code(), Some(1), "{out}");
+        assert!(out.contains("submission failed"), "{out}");
     }
 
     #[test]

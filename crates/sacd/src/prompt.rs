@@ -44,11 +44,16 @@ mod echo {
 
     impl Hidden {
         pub fn new() -> Result<Hidden> {
-            let saved = Saved::default();
+            let hidden = Hidden(Saved::default());
+            // Held until the echo is off: a signal that arrives before that waits, then restores.
+            let mut saved = hidden.0.lock().unwrap_or_else(PoisonError::into_inner);
+
             // The handler comes first, so that no signal finds the echo off without it. Its thread
             // stays after the prompt: signal-hook does not give a signal its default action back.
-            let mut signals = signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGQUIT, SIGTERM])?;
-            let state = saved.clone();
+            // A signal that is ignored (SIGHUP under nohup) gets no handler and stays ignored.
+            let ending = [SIGHUP, SIGINT, SIGQUIT, SIGTERM].into_iter().filter(|&s| !ignored(s));
+            let mut signals = signal_hook::iterator::Signals::new(ending)?;
+            let state = hidden.0.clone();
             std::thread::Builder::new().name("prompt-signals".into()).spawn(move || {
                 for signal in signals.forever() {
                     restore(&state);
@@ -56,19 +61,16 @@ mod echo {
                 }
             })?;
 
-            let hidden = Hidden(saved);
-            // Held until the echo is off: a signal in between waits, then restores.
-            let mut state = hidden.0.lock().unwrap_or_else(PoisonError::into_inner);
             let before = tcgetattr(stdin())?;
             let mut off = before.clone();
             off.local_modes.remove(LocalModes::ECHO);
-            *state = Some(before);
+            *saved = Some(before);
             tcsetattr(stdin(), OptionalActions::Now, &off)?;
             // tcsetattr also succeeds when only a part of the change was made.
             if tcgetattr(stdin())?.local_modes.contains(LocalModes::ECHO) {
                 return Err(Error::new(ErrorKind::Unsupported, "the terminal keeps it on"));
             }
-            drop(state);
+            drop(saved);
             Ok(hidden)
         }
     }
@@ -77,6 +79,18 @@ mod echo {
         fn drop(&mut self) {
             restore(&self.0);
         }
+    }
+
+    /// Whether the program ignores `signal` now.
+    fn ignored(signal: libc::c_int) -> bool {
+        let mut action = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+        // SAFETY: with a null new action, sigaction only writes the current one to `action`, which is
+        // valid for that write; all zeroes is a valid value of this C struct, also when the call fails.
+        let action = unsafe {
+            libc::sigaction(signal, std::ptr::null(), action.as_mut_ptr());
+            action.assume_init()
+        };
+        action.sa_sigaction == libc::SIG_IGN
     }
 
     fn restore(saved: &Saved) {
