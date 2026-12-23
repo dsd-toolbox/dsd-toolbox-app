@@ -1215,6 +1215,7 @@ dependencies = [
  "chrono",
  "clap",
  "http",
+ "md5",
  "scarletbook",
  "serde",
  "serde_json",

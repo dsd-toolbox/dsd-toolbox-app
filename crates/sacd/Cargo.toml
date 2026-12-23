@@ -23,6 +23,7 @@ serde_json.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap.workspace = true
+md5 = "0.8"
 
 [dev-dependencies]
 tempfile.workspace = true

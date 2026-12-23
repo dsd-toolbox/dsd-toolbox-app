@@ -31,6 +31,8 @@ enum Cmd {
     },
     /// Extract tracks to DSF or DSDIFF and tag them
     Convert(ConvertArgs),
+    /// Submit the disc's ISRCs to MusicBrainz (the recordings of the matching release)
+    IsrcSubmit(IsrcArgs),
     /// Serve an ISO like a PS3 running SACD Ripper (for testing network clients)
     Ps3sim {
         image: PathBuf,
@@ -44,6 +46,28 @@ enum Cmd {
         #[arg(long, default_value_t = 0.0)]
         latency: f64,
     },
+}
+
+#[derive(clap::Args)]
+struct IsrcArgs {
+    /// MusicBrainz user name (asked for on standard input when absent)
+    #[arg(short = 'u', long)]
+    user: Option<String>,
+    /// Show the release, the ISRCs and the request that would be sent; send nothing. The
+    /// lookup of the release is still made (read only), and no password is asked for.
+    #[arg(short = 'n', long)]
+    dry_run: bool,
+    /// Use this MusicBrainz release (an id) instead of searching
+    #[arg(long)]
+    mb_release: Option<String>,
+    /// Search MusicBrainz by title and artist when the barcode and catalogue number find nothing
+    #[arg(long)]
+    mb_text_search: bool,
+    /// Developer: answer MusicBrainz requests from the recordings in this folder
+    #[arg(long, hide = true)]
+    mb_replay: Option<PathBuf>,
+    /// The SACD ISO image
+    image: String,
 }
 
 #[derive(clap::Args)]
@@ -133,6 +157,7 @@ fn main() {
     let code = match cli.cmd {
         Cmd::Toc { json, images } => toc(json, &images),
         Cmd::Convert(a) => convert(a),
+        Cmd::IsrcSubmit(a) => isrc_submit(&a),
         Cmd::Ps3sim {
             image,
             listen,
@@ -473,5 +498,130 @@ fn ps3sim(image: &std::path::Path, listen: std::net::SocketAddr, rate: f64, late
     );
     loop {
         std::thread::sleep(std::time::Duration::from_secs(3600));
+    }
+}
+
+/// One line from standard input. On a terminal the prompt goes to standard error first, and for a
+/// password the echo is switched off (Unix `stty`) and restored afterwards.
+fn read_line(prompt: &str, secret: bool) -> Option<String> {
+    use std::io::{BufRead, IsTerminal};
+    let tty = std::io::stdin().is_terminal();
+    if tty {
+        eprint!("{prompt}");
+        let _ = std::io::stderr().flush();
+    }
+    let hide = tty && secret && cfg!(unix);
+    let stty = |arg: &str| {
+        let _ = std::process::Command::new("stty")
+            .arg(arg)
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    };
+    if hide {
+        stty("-echo");
+    }
+    let mut line = String::new();
+    let n = std::io::stdin().lock().read_line(&mut line).ok();
+    if hide {
+        stty("echo");
+        eprintln!();
+    }
+    (n? > 0).then(|| line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+fn isrc_submit(a: &IsrcArgs) -> i32 {
+    use dsd_toolbox_sacd::isrc;
+    use dsd_toolbox_sacd::musicbrainz::{self as mb, Client, Credentials, Fetch, Live};
+    let fail = |m: &str| {
+        eprintln!("dsd-toolbox-sacd isrc-submit: {}", for_terminal(m));
+        1
+    };
+    let disc = match dsd_toolbox_sacd::source::IsoSource(PathBuf::from(&a.image))
+        .open(
+            Want::Toc,
+            &mut dsd_toolbox_sacd::source::Ctx {
+                cancel: &CancelToken::new(),
+                events: &mut |_| {},
+                workdir: &std::env::temp_dir(),
+            },
+        )
+        .and_then(|o| dsd_toolbox_sacd::source::open_disc(&o.image))
+    {
+        Ok(d) => d,
+        Err(e) => return fail(&format!("{}: {e}", a.image)),
+    };
+    let toc = disc.toc();
+    let view = mb::disc_view(toc);
+    let Some(area) = view.stereo.clone() else {
+        return fail("the disc has no stereo area");
+    };
+    let replay;
+    let live;
+    let fetch: &dyn Fetch = match &a.mb_replay {
+        Some(dir) => match mb::Replay::from_dir(dir) {
+            Ok(r) => {
+                replay = r;
+                &replay
+            }
+            Err(e) => return fail(&format!("--mb-replay {}: {e}", dir.display())),
+        },
+        None => {
+            live = Live::new();
+            &live
+        }
+    };
+    let client = Client::new(fetch);
+    let found = match client.find_release(&view, &area, a.mb_release.as_deref(), a.mb_text_search, 3.0) {
+        Ok(Some(m)) => m,
+        Ok(None) => return fail("no confident MusicBrainz match for this disc; give the release with --mb-release"),
+        Err(e) => return fail(&format!("MusicBrainz lookup failed: {e}")),
+    };
+    let plan = match isrc::plan(&found, &area) {
+        Ok(p) => p,
+        Err(e) => return fail(&e.to_string()),
+    };
+    println!(
+        "release https://musicbrainz.org/release/{} ({}, matched by {})",
+        plan.release,
+        for_terminal(found.release.title.as_deref().unwrap_or("?")),
+        found.method
+    );
+    for s in &plan.submissions {
+        println!("  track {:2}  {}  recording {}", s.track, s.isrc, s.recording);
+    }
+    for s in &plan.skipped {
+        println!("  skipped: {}", for_terminal(s));
+    }
+    println!(
+        "{} to submit, {} already on MusicBrainz, {} skipped",
+        plan.submissions.len(),
+        plan.already,
+        plan.skipped.len()
+    );
+    if a.dry_run {
+        println!("dry run: would POST to {}", client.submit_url());
+        for b in isrc::bodies(&plan.submissions) {
+            println!("{b}");
+        }
+        return 0;
+    }
+    if plan.submissions.is_empty() {
+        return 0;
+    }
+    let Some(user) = a.user.clone().or_else(|| read_line("MusicBrainz user name: ", false)) else {
+        return fail("no user name (use --user, or give it on standard input)");
+    };
+    let Some(password) = read_line("MusicBrainz password: ", true).filter(|p| !p.is_empty()) else {
+        return fail("no password on standard input");
+    };
+    let auth = Credentials { user, password };
+    match isrc::submit(&client, &plan, &auth) {
+        Ok(n) => {
+            println!("submitted {} ISRC(s) in {n} request(s)", plan.submissions.len());
+            0
+        }
+        Err(e) => fail(&format!("submission failed: {e}")),
     }
 }

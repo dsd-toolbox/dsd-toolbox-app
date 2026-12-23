@@ -70,6 +70,26 @@ pub struct GetOptions<'a> {
 /// HTTP GET of a URL: the body. Implemented by [`Live`] and, for tests, [`Replay`].
 pub trait Fetch: Send + Sync {
     fn get(&self, url: &str, o: &GetOptions<'_>) -> Result<Vec<u8>, MbError>;
+
+    /// HTTP POST of an XML body with the account's digest authentication (a submission to the
+    /// service). Only [`Live`] and test doubles do this; recorders and replays refuse, so that a
+    /// password never reaches a recording.
+    fn post(&self, _url: &str, _body: &[u8], _auth: &Credentials, _o: &GetOptions<'_>) -> Result<Vec<u8>, MbError> {
+        err("this client cannot submit")
+    }
+}
+
+/// A MusicBrainz account, held in memory only. `Debug` hides the password.
+#[derive(Clone)]
+pub struct Credentials {
+    pub user: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Credentials {{ user: {:?}, password: <hidden> }}", self.user)
+    }
 }
 
 // DEDUP: the HTTP client here is the only one in the workspace; any future network code (updates,
@@ -204,6 +224,45 @@ impl Live {
     }
 }
 
+impl Live {
+    /// One POST; the status, the `WWW-Authenticate` header and the (capped) body.
+    fn post_once(
+        &self,
+        url: &str,
+        body: &[u8],
+        authorization: Option<&str>,
+        o: &GetOptions<'_>,
+    ) -> Result<(u16, Option<String>, Vec<u8>), MbError> {
+        let mut req = self
+            .agent
+            .post(url)
+            .config()
+            .timeout_global(Some(o.deadline))
+            .build()
+            .header("Accept", o.accept)
+            .header("Content-Type", "application/xml; charset=UTF-8");
+        if let Some(a) = authorization {
+            req = req.header("Authorization", a);
+        }
+        let mut resp = req
+            .send(body)
+            .map_err(|e| MbError::Msg(format!("{url}: {}", short(&e.to_string()))))?;
+        let status = resp.status().as_u16();
+        let challenge = resp
+            .headers()
+            .get("www-authenticate")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let text = resp
+            .body_mut()
+            .with_config()
+            .limit(o.limit as u64)
+            .read_to_vec()
+            .unwrap_or_default();
+        Ok((status, challenge, text))
+    }
+}
+
 fn short(s: &str) -> String {
     s.chars().take(200).collect()
 }
@@ -223,8 +282,8 @@ fn absolute(base: &str, next: &str) -> String {
     }
 }
 
-impl Fetch for Live {
-    fn get(&self, url: &str, o: &GetOptions<'_>) -> Result<Vec<u8>, MbError> {
+impl Live {
+    fn get_with_retries(&self, url: &str, o: &GetOptions<'_>) -> Result<Vec<u8>, MbError> {
         const RETRIES: u32 = 7; // a busy service (503) is waited out: 2+4+8+16+32+64 s
         for attempt in 0..RETRIES {
             throttle(url);
@@ -246,6 +305,51 @@ impl Fetch for Live {
             }
         }
         err(format!("giving up on {url}"))
+    }
+}
+
+impl Fetch for Live {
+    fn get(&self, url: &str, o: &GetOptions<'_>) -> Result<Vec<u8>, MbError> {
+        Live::get_with_retries(self, url, o)
+    }
+
+    fn post(&self, url: &str, body: &[u8], auth: &Credentials, o: &GetOptions<'_>) -> Result<Vec<u8>, MbError> {
+        // Credentials go to MusicBrainz over https and nowhere else.
+        if !is_musicbrainz(url) || host_of(url).is_none() {
+            return err("refusing to send credentials to a host that is not musicbrainz.org");
+        }
+        let uri = url
+            .strip_prefix("https://")
+            .and_then(|r| r.find('/').map(|i| &r[i..]))
+            .unwrap_or("/");
+        const RETRIES: u32 = 4;
+        for attempt in 0..RETRIES {
+            throttle(url);
+            let (status, challenge, text) = self.post_once(url, body, None, o)?;
+            let (status, text) = if status == 401 {
+                let Some(ch) = challenge else {
+                    return err("MusicBrainz asked for a login without a digest challenge");
+                };
+                let header = crate::digest::authorization(&ch, auth, "POST", uri)?;
+                throttle(url);
+                let (s, _, t) = self.post_once(url, body, Some(&header), o)?;
+                (s, t)
+            } else {
+                (status, text)
+            };
+            match status {
+                200..=299 => return Ok(text),
+                401 => return err("MusicBrainz refused the user name or password"),
+                429 | 503 if attempt + 1 < RETRIES => {
+                    std::thread::sleep(Duration::from_secs(1 << (attempt + 1)));
+                }
+                code => {
+                    let why = String::from_utf8_lossy(&text);
+                    return err(format!("HTTP {code} from MusicBrainz: {}", short(why.trim())));
+                }
+            }
+        }
+        err("giving up on the submission")
     }
 }
 
