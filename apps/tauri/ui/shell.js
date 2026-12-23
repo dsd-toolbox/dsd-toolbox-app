@@ -30,6 +30,24 @@ function previewCore() {
   };
 }
 (function () {
+  async function copyFallback(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch (_) {}
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand && document.execCommand('copy');
+    ta.remove();
+    if (!ok) throw new Error('clipboard unavailable');
+  }
   const T = window.__TAURI__;
   if (!T) {  // browser preview (open ui/index.html in Firefox): fake answers, no files touched
     const demo = ['/path/to/Music/demo-1khz.dsf', '/path/to/Music/demo-440hz.dsf'];
@@ -38,6 +56,7 @@ function previewCore() {
       openFiles: async () => demo, openIso: async () => '/path/to/Music/demo.iso',
       openFolder: async () => '/path/to/Music/DSD Toolbox', fileSize: async () => 1500000,
       showFolder: async () => {}, defaultOutput: async () => '/path/to/Music/DSD Toolbox',
+      copyText: async text => copyFallback(text),
       demoFiles: async () => demo, notify: async (t, b) => console.log('notify', t, b),
       onDrop() {}, onMenu() {}, onOpenFile() {}, takeOpenFile: async () => null,
       ...previewCore(),
@@ -59,6 +78,7 @@ function previewCore() {
     },
     fileSize: path => invoke('file_size', { path }),
     showFolder: path => invoke('open_folder', { path }),
+    copyText: text => copyFallback(text),
     defaultOutput: () => invoke('default_output'),
     demoFiles: () => invoke('demo_files'),
     snapshot: () => invoke('snapshot'),

@@ -43,6 +43,19 @@ const st = {
 };
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3500); }
+const openFolderAction = window.openFolderUi.createOpenFolderHandler({
+  showFolder: path => shell.showFolder(path),
+  copyText: text => shell.copyText(text),
+  ui: {
+    banner: $('#open-err'),
+    message: $('#open-err-msg'),
+    path: $('#open-err-path'),
+    copyBtn: $('#open-err-copy'),
+    dismissBtn: $('#open-err-dismiss'),
+  },
+  notify: toast,
+});
+const openFolder = path => openFolderAction.open(path);
 
 // ---- navigation
 function buildNav() {
@@ -189,9 +202,9 @@ function wireQueue(q, kind) {
   $('#preset').onchange = e => { q.preset = e.target.value; render(); };
   $('#add').onclick = () => pickFiles(q);
   $('#outbtn').onclick = pickOut;
-  if ($('#openout')) $('#openout').onclick = () => shell.showFolder(st.outDir);
+  if ($('#openout')) $('#openout').onclick = () => openFolder(st.outDir);
   $('#start').onclick = () => startQueue(q, kind);
-  if ($('#openq')) $('#openq').onclick = () => { const r = q.files.map(resOf).filter(Boolean).pop(); if (r) shell.showFolder(r.out_dir); };
+  if ($('#openq')) $('#openq').onclick = () => { const r = q.files.map(resOf).filter(Boolean).pop(); openFolder(r ? r.out_dir : st.outDir); };
   $('#cancel').onclick = () => cancelQueue(q);
   $('#retry').onclick = async () => {
     for (const f of q.files) if (f.jobId && ['failed', 'cancelled'].includes(fstate(f))) { const n = await shell.retry(f.jobId); if (n) f.jobId = n; }
@@ -353,8 +366,8 @@ const pages = {
         render();
       };
       $('#outbtn').onclick = pickOut;
-      if ($('#openout')) $('#openout').onclick = () => shell.showFolder(st.outDir);
-      if ($('#opencopy')) $('#opencopy').onclick = () => shell.showFolder(res.out_dir);
+      if ($('#openout')) $('#openout').onclick = () => openFolder(st.outDir);
+      if ($('#opencopy')) $('#opencopy').onclick = () => openFolder(res.out_dir);
       if ($('#area')) $('#area').onchange = e => { d.area = e.target.value; render(); };
       if ($('#isopick')) $('#isopick').onclick = async () => { const s = await shell.openIso(); if (s) await loadIso(s); };
       if ($('#conn')) $('#conn').onclick = async () => {
@@ -386,7 +399,7 @@ const pages = {
       return `<tr><td title="${esc(r.input)}">${esc(r.name)}</td><td>${esc(kindName[r.kind] || r.kind)}</td><td>${esc(r.preset)}</td><td title="${esc(r.output)}">${esc(base(r.output))}</td><td>${fmtDur(r.duration_ms)}</td><td><span class="state ${r.outcome}" title="${esc(why)}">${out}</span></td><td><button class="btn small" data-i="${i}" aria-label="Open folder for ${esc(r.name)}">Open folder</button></td></tr>`;
     }).join('');
     return [`<h1>Results</h1><p class="sub">Jobs finished in this session.</p><div class="card grow"><div class="list">${st.results.length ? `<table><thead><tr><th>Input</th><th>Job</th><th>Preset</th><th>Output</th><th>Time</th><th>Outcome</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">Nothing yet. Finished jobs show up here.</div>'}</div></div>`,
-    () => document.querySelectorAll('[data-i]').forEach(b => b.onclick = () => shell.showFolder(st.results[+b.dataset.i].out_dir))];
+    () => document.querySelectorAll('[data-i]').forEach(b => b.onclick = () => openFolder(st.results[+b.dataset.i].out_dir))];
   },
 };
 
