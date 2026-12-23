@@ -21,4 +21,4 @@ recording does not have yet.
   medium must have the same track count). Tracks without a well-formed ISRC, without a recording,
   or whose recording already has the ISRC are left out and listed.
 - **Tests**: `crates/sacd/tests/isrc.rs` runs the plan and the POST against canned responses, and
-  the password prompt on a pseudo-terminal (Linux); `src/digest.rs` checks the digest against the RFC 2617 vector. CI never submits.
+  `src/digest.rs` checks the digest against the RFC 2617 vector. CI never submits.
