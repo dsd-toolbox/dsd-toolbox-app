@@ -47,6 +47,17 @@ fn rd<const N: usize>(f: &mut File, off: u64) -> Result<[u8; N]> {
     Ok(b)
 }
 
+/// End of a DFF chunk of `size` bytes that starts at `body`; an error when that is past `limit` (the end of the file
+/// or of the parent chunk). `size` comes from the file, so the sum is checked.
+fn chunk_end(body: u64, size: u64, limit: u64) -> Result<u64> {
+    body.checked_add(size).filter(|&end| end <= limit).ok_or_else(|| {
+        Error::Format(format!(
+            "DFF: the chunk at offset {} ends past the end of the file or its parent chunk",
+            body - 12
+        ))
+    })
+}
+
 impl DsdFile {
     pub fn open(path: &Path) -> Result<Self> {
         let mut f = File::open(path)?;
@@ -110,14 +121,15 @@ impl DsdFile {
 
     fn open_dff(&mut self, len: u64) -> Result<()> {
         let mut f = self.file.borrow_mut();
-        let total = u64::from_be_bytes(rd(&mut f, 4)?) + 12;
+        let total = u64::from_be_bytes(rd(&mut f, 4)?).saturating_add(12);
         let (mut pos, mut ch, mut rate, mut cmpr, mut data) = (16u64, 0usize, 0u32, *b"DSD ", None);
         while pos + 12 <= total.min(len) {
             let cid: [u8; 4] = rd(&mut f, pos)?;
             let size = u64::from_be_bytes(rd(&mut f, pos + 4)?);
             let body = pos + 12;
+            let end = chunk_end(body, size, len)?;
             if &cid == b"PROP" {
-                let (mut p, end) = (body + 4, body + size);
+                let mut p = body + 4;
                 while p + 12 <= end {
                     let sid: [u8; 4] = rd(&mut f, p)?;
                     let ssize = u64::from_be_bytes(rd(&mut f, p + 4)?);
@@ -127,12 +139,12 @@ impl DsdFile {
                         b"CMPR" => cmpr = rd(&mut f, p + 12)?,
                         _ => {}
                     }
-                    p += 12 + ssize + (ssize & 1);
+                    p = chunk_end(p + 12, ssize, end)? + (ssize & 1);
                 }
             } else if &cid == b"DSD " {
                 data = Some((body, size));
             }
-            pos = body + size + (size & 1);
+            pos = end + (size & 1);
         }
         if &cmpr != b"DSD " {
             return Err(Error::Format(
