@@ -8,7 +8,7 @@ pub mod engine;
 pub mod model;
 
 pub use crate::core::{default_output_dir, Core};
-pub use crate::engine::ps3::{Ps3Backend, SacdPs3};
+pub use crate::engine::ps3::{check_address as check_ps3_address, Ps3Backend, SacdPs3};
 pub use crate::engine::tags::Tags;
 pub use crate::engine::{Ctx, EngineError, EngineOutput};
 pub use crate::model::*;

@@ -236,14 +236,14 @@ impl App {
                         self.model.disc.fmt = step(self.model.disc.fmt, n);
                     }
                 } else {
-                    let n = self.model.disc.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0);
+                    let n = self.model.disc.area_choices();
                     if n > 1 {
                         self.model.disc.area = step(self.model.disc.area, n);
                     }
                 }
             }
             KeyCode::Char('a') => {
-                let n = self.model.disc.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0);
+                let n = self.model.disc.area_choices();
                 if n > 1 {
                     self.model.disc.area = (self.model.disc.area + 1) % n;
                 }
@@ -269,7 +269,7 @@ impl App {
                     self.model.disc.fmt = (self.model.disc.fmt + 1) % n;
                 }
                 DiscRow::Area => {
-                    let n = self.model.disc.info.as_ref().map(|i| i.area_names.len()).unwrap_or(0);
+                    let n = self.model.disc.area_choices();
                     if n > 1 {
                         self.model.disc.area = (self.model.disc.area + 1) % n;
                     }
@@ -426,8 +426,9 @@ impl App {
             KeyCode::Tab | KeyCode::Down | KeyCode::Up | KeyCode::BackTab => e.field = 1 - e.field,
             KeyCode::Enter => {
                 let (h, p) = (e.host.text.trim().to_string(), e.port.text.trim().to_string());
-                if h.is_empty() || p.parse::<u16>().map(|v| v == 0).unwrap_or(true) {
-                    self.say("Enter an address and a port from 1 to 65535");
+                // an unreadable port counts as 0, which the check refuses
+                if let Err(m) = dsd_toolbox_core::check_ps3_address(&h, p.parse().unwrap_or(0)) {
+                    self.say(&m);
                     return;
                 }
                 self.model.disc.host = h;
