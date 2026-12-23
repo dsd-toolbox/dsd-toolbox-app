@@ -619,18 +619,19 @@ fn draw_disc(f: &mut Frame, app: &mut App, th: &Th, area: Rect) {
         ),
     ];
     if let Some((_, pct)) = d.copy {
-        foot.insert(
-            0,
+        foot.insert(0, {
+            // the gauge is always shown; before the first sector is written the status line (a wait for
+            // the MusicBrainz lookup, a busy service) follows it
+            let gw = w.saturating_sub(12).min(50);
+            let mut spans = vec![Span::styled("Copying  ", th.dim()), Span::raw(gauge(th, pct, gw))];
             if pct < 0.5 && !d.note.is_empty() {
-                // before the first sector is written, say what it waits for (the MusicBrainz lookup, a busy service)
-                Line::styled(trunc(th, &d.note, w.saturating_sub(2)), th.dim())
-            } else {
-                Line::from(vec![
-                    Span::styled("Copying  ", th.dim()),
-                    Span::raw(gauge(th, pct, w.saturating_sub(12).min(50))),
-                ])
-            },
-        );
+                spans.push(Span::styled(
+                    format!("  {}", trunc(th, &d.note, w.saturating_sub(gw + 12))),
+                    th.dim(),
+                ));
+            }
+            Line::from(spans)
+        });
     } else if let Some(p) = &d.copied {
         foot.insert(
             0,
